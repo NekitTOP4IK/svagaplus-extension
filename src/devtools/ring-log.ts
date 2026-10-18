@@ -25,6 +25,11 @@ function serialize(args: unknown[]): string {
   }
 }
 
+/** slice большой строки в V8 и SpiderMonkey ссылается на исходную и держит её в памяти целиком. */
+function detach(text: string): string {
+  return JSON.parse(JSON.stringify(text)) as string;
+}
+
 /** Кольцевой буфер: снапшот бейджей бывает на тысячи зрителей, поэтому режется и запись, и их число. */
 export class RingLog {
   private entries: LogEntry[] = [];
@@ -42,7 +47,7 @@ export class RingLog {
       kind,
       event,
       channel: channelOf(args),
-      payload: full.slice(0, this.maxPayload),
+      payload: full.length > this.maxPayload ? detach(full.slice(0, this.maxPayload)) : full,
       truncated: full.length > this.maxPayload,
     });
     if (this.entries.length > this.limit) {

@@ -1,13 +1,22 @@
 import browser from '../../shared/browser';
 import { describeOverrides } from '../model';
 import { clearOverrides, DEVTOOLS_KEY, readOverrides } from '../store';
+import type { RoomInfo } from '../content';
 import { button } from './controls';
+import { askTab, twitchTabs } from './tab';
 
 const OPEN_KEY = 'svp-dt-open';
 const TOOLS_SUBTITLE = 'Инструменты разработчика';
 const SWAP_MS = 450;
 const WRENCH_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>';
+
+/** Режим «сервер недоступен» живёт в памяти вкладки, а не в storage, поэтому его спрашивают у вкладок. */
+async function offlineLines(): Promise<string[]> {
+  const tabs = await twitchTabs().catch(() => []);
+  const rooms = await Promise.all(tabs.map((tabId) => askTab<RoomInfo>(tabId, { type: 'devtools:room' })));
+  return tabs.filter((_, index) => rooms[index]?.offline).map((tabId) => `сервер недоступен (вкладка ${tabId})`);
+}
 
 export interface DevtoolsShell {
   addSection(section: HTMLElement): void;
@@ -78,7 +87,7 @@ export function mountDevtoolsShell(): DevtoolsShell | null {
   strip.hidden = true;
   const stripText = document.createElement('span');
   strip.append(stripText, button('Сбросить всё', () => {
-    clearOverrides().catch(() => undefined);
+    resetAll().catch(() => undefined);
   }));
   toolsPage.append(strip);
 
@@ -95,10 +104,14 @@ export function mountDevtoolsShell(): DevtoolsShell | null {
   };
   wrench.addEventListener('click', () => apply(wrench.getAttribute('aria-pressed') !== 'true'));
 
+  let generation = 0;
   const refreshOverrides = (): void => {
-    readOverrides()
-      .then((overrides) => {
-        const lines = describeOverrides(overrides);
+    generation += 1;
+    const current = generation;
+    Promise.all([readOverrides(), offlineLines()])
+      .then(([overrides, offline]) => {
+        if (current !== generation) return;
+        const lines = [...describeOverrides(overrides), ...offline];
         strip.hidden = lines.length === 0;
         stripText.textContent = `Активные оверрайды: ${lines.join(', ')}`;
         wrench.classList.toggle('has-overrides', lines.length > 0);
@@ -108,6 +121,15 @@ export function mountDevtoolsShell(): DevtoolsShell | null {
   browser.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && DEVTOOLS_KEY in changes) refreshOverrides();
   });
+
+  /** Подмена типа установки уже записала чужой релиз в UpdateState, без перепроверки он остался бы до следующего будильника. */
+  const resetAll = async (): Promise<void> => {
+    await clearOverrides();
+    const tabs = await twitchTabs().catch(() => []);
+    await Promise.all(tabs.map((tabId) => askTab(tabId, { type: 'devtools:setOffline', on: false })));
+    await browser.runtime.sendMessage({ type: 'devtools:checkUpdate' }).catch(() => undefined);
+    refreshOverrides();
+  };
 
   const start = isOpen;
   wrench.setAttribute('aria-pressed', String(start));

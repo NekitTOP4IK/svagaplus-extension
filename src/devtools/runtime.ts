@@ -26,7 +26,7 @@ export function withLocalBanners(state: BannerState, o: DevOverrides): BannerSta
 }
 
 export function previewPlate(o: DevOverrides, current: string, now: number): ChatPlate | null {
-  if (o.preview.connection) return { kind: 'connection', retryAt: now + CONNECTION_PREVIEW_RETRY_MS };
+  if (o.preview.connection) return { kind: 'connection', retryAt: now - (now % CONNECTION_PREVIEW_RETRY_MS) + CONNECTION_PREVIEW_RETRY_MS };
   if (o.preview.update) return { kind: 'update', notice: previewNotice(o.preview.update, current, now, FRONTEND_URL) };
   return null;
 }

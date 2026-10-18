@@ -55,3 +55,23 @@ test('clear empties the log but keeps counting', () => {
   log.push('in', 'b', []);
   assert.equal(log.since(0).entries[0].seq, 2);
 });
+
+test('a truncated entry does not keep the full payload alive', () => {
+  const { execFileSync } = require('node:child_process');
+  const path = require('node:path');
+  const script = `
+    const { RingLog } = require(${JSON.stringify(path.join(__dirname, '../dist-types/devtools/ring-log.js'))});
+    const log = new RingLog(500, 16384);
+    global.gc();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 50; i += 1) {
+      const viewers = {};
+      for (let v = 0; v < 20000; v += 1) viewers['viewer_' + i + '_' + v] = { badge_ids: ['b' + v] };
+      log.push('in', 'channel_snapshot', [{ viewers }]);
+    }
+    global.gc();
+    process.stdout.write(String(process.memoryUsage().heapUsed - before));
+  `;
+  const retained = Number(execFileSync(process.execPath, ['--expose-gc', '-e', script]));
+  assert.ok(retained < 10 * 1024 * 1024, `log retains ${Math.round(retained / 1024 / 1024)} MB`);
+});

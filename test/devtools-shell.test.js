@@ -21,7 +21,25 @@ fake.storage.local.remove = async (key) => {
   delete fake.store[key];
 };
 
+const offlineTabs = new Set();
+const tabMessages = [];
+const runtimeMessages = [];
+fake.tabs = {
+  query: async () => [{ id: 7, url: 'https://www.twitch.tv/foo' }],
+  sendMessage: async (tabId, message) => {
+    tabMessages.push([tabId, message]);
+    if (message.type === 'devtools:room') return { offline: offlineTabs.has(tabId) };
+    if (message.type === 'devtools:setOffline') offlineTabs.delete(tabId);
+    return { ok: true };
+  },
+};
+fake.runtime.sendMessage = async (message) => {
+  runtimeMessages.push(message);
+  return { ok: true };
+};
+
 const { mountDevtoolsShell } = require('../dist-types/devtools/popup/shell.js');
+let shell;
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const wrench = () => document.querySelector('.svp-dt-wrench');
@@ -29,7 +47,7 @@ const subtitle = () => document.querySelector('.brand-copy p').textContent;
 const pageState = (selector) => document.querySelector(selector).dataset.state;
 
 test('the wrench swaps the main page for the tools page and back', async () => {
-  mountDevtoolsShell();
+  shell = mountDevtoolsShell();
   await flush();
 
   assert.ok(document.querySelector('main.popup').hasAttribute('data-svp-devtools'));
@@ -64,4 +82,22 @@ test('active overrides show on the strip and the wrench, and reset clears them',
   strip().querySelector('button').click();
   await flush();
   assert.equal('svagaplus_devtools' in fake.store, false);
+});
+
+test('a tab in offline mode shows on the strip and reset all lifts it and rechecks updates', async () => {
+  const strip = () => document.querySelector('.svp-dt-active');
+  offlineTabs.add(7);
+  shell.refreshOverrides();
+  await flush();
+  await flush();
+  assert.equal(strip().hidden, false);
+  assert.match(strip().textContent, /сервер недоступен \(вкладка 7\)/);
+
+  runtimeMessages.length = 0;
+  tabMessages.length = 0;
+  strip().querySelector('button').click();
+  for (let i = 0; i < 5; i += 1) await flush();
+  assert.deepEqual(tabMessages.filter(([, m]) => m.type === 'devtools:setOffline'), [[7, { type: 'devtools:setOffline', on: false }]]);
+  assert.deepEqual(runtimeMessages, [{ type: 'devtools:checkUpdate' }]);
+  assert.equal(strip().hidden, true);
 });

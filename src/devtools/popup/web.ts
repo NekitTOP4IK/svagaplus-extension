@@ -35,7 +35,10 @@ export function webSection(shell: DevtoolsShell, extraLines?: RoomLines): HTMLEl
     if (tabId !== null) void askTab(tabId, { type: 'devtools:drop' }).then(poll);
   });
   const offline = toggle(false, (on) => {
-    if (tabId !== null) void askTab(tabId, { type: 'devtools:setOffline', on }).then(poll);
+    if (tabId !== null) void askTab(tabId, { type: 'devtools:setOffline', on }).then(() => {
+      shell.refreshOverrides();
+      return poll();
+    });
   });
   const openLog = button('Открыть лог', () => {
     if (tabId === null) return;
