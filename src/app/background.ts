@@ -30,7 +30,8 @@ import {
   syncAliasesWithServer,
 } from '../features/social-rating/background';
 import { apiCooldown, channelBadgesKey } from '../shared/request-cooldown';
-import { startUpdateChecks } from '../features/update-notice/background';
+import { checkForUpdate, startUpdateChecks } from '../features/update-notice/background';
+import { handleDevtoolsMessage } from '../devtools/seam';
 import { startBannerChecks } from '../features/banners/background';
 import { ChannelSnapshotStore, type SnapshotEvent, type SnapshotStorage } from '../features/tribute-badges/snapshot-store';
 
@@ -53,6 +54,8 @@ type ViewerConnectResponse =
     source?: ViewerAuthFeedback['source'];
     stage?: ViewerAuthFeedback['stage'];
   };
+
+declare const __BUILD_CHANNEL__: 'prod' | 'staging';
 
 const LOGIN_RE = /^[a-z0-9_]{3,25}$/;
 const MAX_ALIAS_LENGTH = 64;
@@ -1136,6 +1139,8 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
       return typeof url === 'string' ? fetchImageAsDataUrl(url) : badRequest();
     }
     default:
+      // В prod ветка вырезается webpack'ом, так что зависимости инструментов не попадают в бандл.
+      if (__BUILD_CHANNEL__ === 'staging') return handleDevtoolsMessage(message as { type: string }, { checkForUpdate });
       return undefined;
   }
 });

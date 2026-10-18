@@ -257,6 +257,21 @@ test('editing a popup-only banner does not rebuild the chat plate', async () => 
   await putState([]);
 });
 
+test('chat uses the overridden version', async () => {
+  await putState([]);
+  await putUpdate({ release: release({ version: null, minVersion: '1.2.0' }) });
+  assert.equal(plates().length, 0);
+
+  await fake.storage.local.set({ svagaplus_devtools: { version: '1.0.0' } });
+  await wait();
+  assert.match(plateText(), /Версия больше не поддерживается/);
+
+  await fake.storage.local.set({ svagaplus_devtools: { version: null } });
+  await wait();
+  assert.equal(plates().length, 0);
+  await putUpdate({});
+});
+
 test('the popup stack shows every popup banner in full and dismisses one at a time', async () => {
   const container = document.getElementById('stack');
   await putState([

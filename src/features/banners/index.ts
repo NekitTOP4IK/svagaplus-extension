@@ -1,5 +1,6 @@
 import browser from '../../shared/browser';
 import { FRONTEND_URL } from '../../shared/config';
+import { devOverridesChanged, readDevOverrides, type DevOverrides } from '../../devtools/seam';
 import { getSharedSocket, type ConnectionState } from '../../shared/socket';
 import {
   BANNER_DISMISSED_KEY,
@@ -57,11 +58,12 @@ function bannersChanged(changes: Record<string, unknown>): boolean {
  * is re-attached on DOM changes; the connection state stays in this tab only.
  */
 export function startChatNotices(): void {
-  const currentVersion = browser.runtime.getManifest().version;
+  const manifestVersion = browser.runtime.getManifest().version;
   const socket = getSharedSocket();
 
   let banners: BannerState = EMPTY_BANNER_STATE;
   let updates: UpdateState = EMPTY_UPDATE_STATE;
+  let overrides: DevOverrides | null = null;
   let connection: ConnectionState = socket?.state() ?? { connected: true, failedAttempts: 0, nextRetryAt: null };
   let connectionHidden = false;
   let mounted: Mounted | null = null;
@@ -117,7 +119,7 @@ export function startChatNotices(): void {
     const now = Date.now();
     const lost = !connectionHidden && !connection.connected && connection.failedAttempts >= CONNECTION_LOST_AFTER_FAILURES;
     const chosen = pickChatPlate({
-      update: deriveNotice(updates, currentVersion, now, FRONTEND_URL),
+      update: deriveNotice(updates, overrides?.version ?? manifestVersion, now, FRONTEND_URL),
       connectionLost: lost,
       retryAt: connection.nextRetryAt,
       banners: visibleBanners(banners, 'chat', now),
@@ -148,18 +150,19 @@ export function startChatNotices(): void {
 
   const refresh = (): void => {
     const mine = ++generation;
-    Promise.all([getBannerState(), getUpdateState()])
-      .then(([bannerState, updateState]) => {
+    Promise.all([getBannerState(), getUpdateState(), readDevOverrides()])
+      .then(([bannerState, updateState, devOverrides]) => {
         if (mine !== generation) return;
         banners = bannerState;
         updates = updateState;
+        overrides = devOverrides;
         render();
       })
       .catch(() => undefined);
   };
 
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (bannersChanged(changes) || UPDATE_STATE_KEY in changes)) refresh();
+    if (area === 'local' && (bannersChanged(changes) || UPDATE_STATE_KEY in changes || devOverridesChanged(changes))) refresh();
   });
   socket?.onState((next) => {
     if (next.connected) connectionHidden = false;

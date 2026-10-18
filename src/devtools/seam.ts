@@ -6,4 +6,9 @@
  */
 export const DEVTOOLS_MARKER = 'svp-devtools';
 
+export type { DevOverrides } from './model';
+export type { BackgroundDevDeps } from './background';
+
 export { startDevtoolsPopup } from './popup';
+export { readDevOverrides, devOverridesChanged, effectiveInstallTarget } from './runtime';
+export { handleDevtoolsMessage } from './background';
