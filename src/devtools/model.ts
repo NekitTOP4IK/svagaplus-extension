@@ -133,7 +133,7 @@ export function mergeLocalBanners(state: BannerState, o: DevOverrides): BannerSt
   return { ...state, snapshot: { ...snapshot, banners: [...snapshot.banners, ...local] } };
 }
 
-type RatingShape = { score?: number; swag_score?: number; social_score?: number; isLowRating?: boolean };
+export type RatingShape = { score?: number; swag_score?: number; social_score?: number; isLowRating?: boolean };
 
 export function withRating<T extends RatingShape>(rating: T | null, override: RatingOverride | undefined): T | null {
   if (!rating || !override) return rating;

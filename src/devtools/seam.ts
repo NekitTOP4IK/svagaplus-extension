@@ -20,6 +20,7 @@ export {
   previewPopupNotice,
   dismissLocal,
   clearPreview,
+  withRatingOverride,
 } from './runtime';
 export { handleDevtoolsMessage } from './background';
 export { startDevtoolsContent, noteJoinAck } from './content';

@@ -1,7 +1,9 @@
 import { FRONTEND_URL } from '../shared/config';
 import type { BannerState, ChatPlate } from '../features/banners/model';
 import type { InstallTarget, UpdateNotice } from '../features/update-notice/model';
-import { installTargetOf, mergeLocalBanners, previewNotice, type DevOverrides } from './model';
+import { getViewerAccount } from '../shared/storage';
+import { normalizeTwitchLogin } from '../shared/twitch';
+import { installTargetOf, mergeLocalBanners, previewNotice, withRating, type DevOverrides, type RatingShape } from './model';
 import { DEVTOOLS_KEY, readOverrides, writeOverrides } from './store';
 
 const CONNECTION_PREVIEW_RETRY_MS = 10_000;
@@ -46,4 +48,12 @@ export function clearPreview(kind: 'update' | 'connection'): void {
   readOverrides()
     .then((o) => writeOverrides({ preview: { ...o.preview, ...(kind === 'update' ? { update: null } : { connection: false }) } }))
     .catch(() => undefined);
+}
+
+/** Без логина берётся логин вошедшего зрителя: так попап получает свой рейтинг. */
+export async function withRatingOverride<T extends RatingShape>(login: string | null, rating: T | null): Promise<T | null> {
+  if (!rating) return rating;
+  const [{ ratings }, account] = await Promise.all([readOverrides(), login ? null : getViewerAccount()]);
+  const who = normalizeTwitchLogin(login ?? account?.twitchLogin ?? '');
+  return who ? withRating(rating, ratings[who]) : rating;
 }

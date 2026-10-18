@@ -33,7 +33,7 @@ import {
 } from '../features/social-rating/background';
 import { apiCooldown, channelBadgesKey } from '../shared/request-cooldown';
 import { checkForUpdate, startUpdateChecks } from '../features/update-notice/background';
-import { handleDevtoolsMessage, type BackgroundDevDeps } from '../devtools/seam';
+import { handleDevtoolsMessage, withRatingOverride, type BackgroundDevDeps } from '../devtools/seam';
 import { startBannerChecks } from '../features/banners/background';
 import { ChannelSnapshotStore, type SnapshotEvent, type SnapshotStorage } from '../features/tribute-badges/snapshot-store';
 
@@ -1014,13 +1014,13 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
     case 'GET_USER_RATING': {
       const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
       if (!channelLogin) return badRequest();
-      return getUserRating(channelLogin);
+      return getUserRating(channelLogin).then((rating) => withRatingOverride(null, rating));
     }
     case 'FETCH_RATING': {
       const login = normalizeLogin((message as { login?: unknown }).login);
       const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
       if (!login || !channelLogin) return badRequest();
-      return fetchRatingForCard(login, channelLogin);
+      return fetchRatingForCard(login, channelLogin).then((rating) => withRatingOverride(login, rating));
     }
     case 'FETCH_BADGE_CARD': {
       const page = (message as { page?: unknown }).page;

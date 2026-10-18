@@ -1,6 +1,7 @@
 import { mountDevtoolsShell } from './shell';
 import { bannersSection } from './banners';
 import { cacheSection, snapshotLines } from './cache';
+import { ratingsSection } from './ratings';
 import { updatesSection } from './updates';
 import { webSection } from './web';
 
@@ -15,4 +16,5 @@ export function startDevtoolsPopup(): void {
   shell.addSection(bannersSection());
   shell.addSection(webSection(shell, snapshotLines));
   shell.addSection(cacheSection());
+  shell.addSection(ratingsSection());
 }

@@ -27,3 +27,4 @@ export const dismissLocal: Seam['dismissLocal'] = () => false;
 export const clearPreview: Seam['clearPreview'] = () => undefined;
 export const startDevtoolsContent: Seam['startDevtoolsContent'] = () => undefined;
 export const noteJoinAck: Seam['noteJoinAck'] = () => undefined;
+export const withRatingOverride: Seam['withRatingOverride'] = (_login, rating) => Promise.resolve(rating);
