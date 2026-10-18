@@ -6,6 +6,7 @@ const test = require('node:test');
 const { defineBuildGlobals } = require('./helpers/build-globals');
 
 defineBuildGlobals();
+require('./helpers/fake-browser').installFakeBrowser();
 
 const ROOT = path.join(__dirname, '..');
 
@@ -35,6 +36,21 @@ test('prod verification catches a leaked marker or devtools folder', () => {
     fs.writeFileSync(path.join(dir, 'src', 'app', 'content.js'), 'console.log(1)');
     fs.mkdirSync(path.join(dir, 'src', 'devtools'));
     assert.throws(() => assertProdClean(dir), /ships src\/devtools/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('staging verification requires the tools in the popup bundle', () => {
+  const os = require('node:os');
+  const { assertStagingHasTools } = require('../scripts/verify-devtools.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'svp-verify-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'src', 'popup'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'popup', 'popup.js'), 'console.log(1)');
+    assert.throws(() => assertStagingHasTools(dir), /popup\.js lacks the devtools/);
+    fs.writeFileSync(path.join(dir, 'src', 'popup', 'popup.js'), 'el.setAttribute("data-svp-devtools", "")');
+    assert.doesNotThrow(() => assertStagingHasTools(dir));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

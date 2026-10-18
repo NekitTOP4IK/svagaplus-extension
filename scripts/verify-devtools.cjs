@@ -27,7 +27,15 @@ function assertProdClean(dir) {
   }
 }
 
-module.exports = { MARKER, assertProdClean };
+/** Обратная сторона: без маркера в staging проверка prod ничего бы не доказывала. */
+function assertStagingHasTools(dir) {
+  const popup = path.join(dir, 'src', 'popup', 'popup.js');
+  if (!fs.existsSync(popup) || !fs.readFileSync(popup).includes(MARKER)) {
+    throw new Error(`${dir}: popup.js lacks the devtools marker`);
+  }
+}
+
+module.exports = { MARKER, assertProdClean, assertStagingHasTools };
 
 if (require.main === module) {
   const dirs = process.argv.slice(2);

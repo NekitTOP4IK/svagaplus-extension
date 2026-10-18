@@ -5,3 +5,5 @@
  * Каждый экспорт здесь обязан иметь заглушку с тем же именем в seam.prod.ts.
  */
 export const DEVTOOLS_MARKER = 'svp-devtools';
+
+export { startDevtoolsPopup } from './popup';
