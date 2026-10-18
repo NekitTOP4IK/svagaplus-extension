@@ -347,3 +347,36 @@
   font-size: 11px;
   color: var(--danger);
 }
+
+.svp-dt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.svp-dt-labelled {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.svp-dt-form > .svp-dt-labelled {
+  justify-content: space-between;
+}
+
+.svp-dt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.svp-dt-list__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

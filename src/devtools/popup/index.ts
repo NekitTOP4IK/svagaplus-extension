@@ -1,4 +1,5 @@
 import { mountDevtoolsShell } from './shell';
+import { bannersSection } from './banners';
 import { updatesSection } from './updates';
 
 export function startDevtoolsPopup(): void {
@@ -9,4 +10,5 @@ export function startDevtoolsPopup(): void {
   link.href = '../devtools/devtools.css';
   document.head.append(link);
   shell.addSection(updatesSection());
+  shell.addSection(bannersSection());
 }

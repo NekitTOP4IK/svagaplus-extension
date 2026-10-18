@@ -20,3 +20,8 @@ export const readDevOverrides: Seam['readDevOverrides'] = () => Promise.resolve(
 export const devOverridesChanged: Seam['devOverridesChanged'] = () => false;
 export const effectiveInstallTarget: Seam['effectiveInstallTarget'] = (real) => Promise.resolve(real);
 export const handleDevtoolsMessage: Seam['handleDevtoolsMessage'] = () => undefined;
+export const withLocalBanners: Seam['withLocalBanners'] = (state) => state;
+export const previewPlate: Seam['previewPlate'] = () => null;
+export const previewPopupNotice: Seam['previewPopupNotice'] = () => null;
+export const dismissLocal: Seam['dismissLocal'] = () => false;
+export const clearPreview: Seam['clearPreview'] = () => undefined;
