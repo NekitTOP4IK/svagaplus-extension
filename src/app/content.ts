@@ -4,6 +4,7 @@ import { startTributeBadgesContent } from '../features/tribute-badges';
 import { startSocialRatingContent } from '../features/social-rating';
 import { startChatNotices } from '../features/banners';
 import { startBannerStream } from '../features/banners/stream';
+import { startDevtoolsContent } from '../devtools/seam';
 
 let socialRatingStarted = false;
 
@@ -25,6 +26,8 @@ function startSafely(start: () => void): void {
   }
 }
 
+// Хуки сокета регистрируются до того, как первая фича создаст сокет.
+startSafely(startDevtoolsContent);
 startSafely(startBannerStream);
 startSafely(startChatNotices);
 startSafely(startTributeBadgesContent);

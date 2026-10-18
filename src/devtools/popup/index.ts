@@ -1,6 +1,7 @@
 import { mountDevtoolsShell } from './shell';
 import { bannersSection } from './banners';
 import { updatesSection } from './updates';
+import { webSection } from './web';
 
 export function startDevtoolsPopup(): void {
   const shell = mountDevtoolsShell();
@@ -11,4 +12,5 @@ export function startDevtoolsPopup(): void {
   document.head.append(link);
   shell.addSection(updatesSection());
   shell.addSection(bannersSection());
+  shell.addSection(webSection(shell));
 }

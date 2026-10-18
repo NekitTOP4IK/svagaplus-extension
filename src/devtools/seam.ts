@@ -21,3 +21,4 @@ export {
   clearPreview,
 } from './runtime';
 export { handleDevtoolsMessage } from './background';
+export { startDevtoolsContent, noteJoinAck } from './content';

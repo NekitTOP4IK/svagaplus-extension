@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Свага+ — лог сокета</title>
+    <link rel="stylesheet" href="log.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <h1>Лог сокета</h1>
+      <span id="status" class="status" role="status" aria-live="polite"></span>
+      <input id="filter" class="field" type="search" placeholder="фильтр по событию" spellcheck="false" />
+      <button id="pause" class="button" type="button" aria-pressed="false">Пауза</button>
+      <button id="clear" class="button" type="button">Очистить</button>
+    </header>
+    <main id="entries" class="entries" aria-live="off"></main>
+    <script src="log.js"></script>
+  </body>
+</html>

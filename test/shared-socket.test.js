@@ -3,7 +3,7 @@ const test = require('node:test');
 require('./helpers/build-globals').defineBuildGlobals();
 const { reconnectDelay, createSharedSocket, getSharedSocket } = require('../dist-types/shared/socket.js');
 
-function setup({ random = 0.5 } = {}) {
+function setup({ random = 0.5, hooks } = {}) {
   const handlers = new Map();
   const calls = { io: [], connect: 0, emit: [] };
   const fakeSocket = {
@@ -44,10 +44,12 @@ function setup({ random = 0.5 } = {}) {
     clearTimer: (id) => {
       timers.delete(id);
     },
+    ...(hooks ? { hooks } : {}),
   };
   const shared = createSharedSocket(deps);
   return {
     shared,
+    fakeSocket,
     calls,
     fire,
     timers,
@@ -317,4 +319,29 @@ test('getSharedSocket is lazy, null without a global io, and a singleton otherwi
   } finally {
     delete global.io;
   }
+});
+
+test('blocked hooks fail retries without connecting', () => {
+  let offline = true;
+  const { shared, calls, fire, runTimers } = setup({ hooks: { tap: () => undefined, blocked: () => offline } });
+  fire('connect');
+  fire('disconnect', 'transport close');
+  runTimers();
+  runTimers();
+  runTimers();
+  assert.equal(calls.connect, 0);
+  assert.equal(shared.state().failedAttempts, 4);
+  assert.equal(shared.state().connected, false);
+
+  offline = false;
+  runTimers();
+  assert.equal(calls.connect, 1);
+});
+
+test('tap receives the raw and the shared socket once', () => {
+  const tapped = [];
+  const { shared, fakeSocket } = setup({ hooks: { tap: (raw, wrapped) => tapped.push([raw, wrapped]), blocked: () => false } });
+  assert.equal(tapped.length, 1);
+  assert.equal(tapped[0][0], fakeSocket);
+  assert.equal(tapped[0][1], shared);
 });

@@ -1,5 +1,6 @@
 import { BACKEND_URL } from '../../shared/config';
 import browser from '../../shared/browser';
+import { noteJoinAck } from '../../devtools/seam';
 import { getSharedSocket, type SharedSocket } from '../../shared/socket';
 import { normalizeTwitchLogin } from '../../shared/twitch';
 import { fetchBadgeCard, fetchChannelBadges, normalizeViewerBadges } from './api';
@@ -592,6 +593,7 @@ async function openChannelSnapshot(channelName: string): Promise<SnapshotMode> {
 }
 
 function forwardJoinAck(channelName: string, ack: unknown, reconnect: boolean): void {
+  noteJoinAck(channelName, ack, reconnect);
   if (!ack || typeof ack !== 'object') return;
   const { rev, global_rev } = ack as { rev?: unknown; global_rev?: unknown };
   if (typeof rev !== 'number' || typeof global_rev !== 'number') return;

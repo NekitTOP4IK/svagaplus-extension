@@ -48,6 +48,7 @@ module.exports = (env = {}) => {
       'src/app/content': './src/app/content.ts',
       'src/app/background': './src/app/background.ts',
       'src/popup/popup': './src/popup/popup.ts',
+      ...(isProd ? {} : { 'src/devtools/log/log': './src/devtools/log/log.ts' }),
     },
     output: {
       path: path.resolve(__dirname, outDir),

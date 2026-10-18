@@ -83,7 +83,9 @@ export function mountDevtoolsShell(): DevtoolsShell | null {
   toolsPage.append(strip);
 
   const listeners: Array<(open: boolean) => void> = [];
+  let isOpen = rememberedOpen();
   const apply = (open: boolean): void => {
+    isOpen = open;
     wrench.setAttribute('aria-pressed', String(open));
     if (subtitle) subtitle.textContent = open ? TOOLS_SUBTITLE : mainSubtitle;
     setPage(mainPage, !open);
@@ -107,7 +109,7 @@ export function mountDevtoolsShell(): DevtoolsShell | null {
     if (area === 'local' && DEVTOOLS_KEY in changes) refreshOverrides();
   });
 
-  const start = rememberedOpen();
+  const start = isOpen;
   wrench.setAttribute('aria-pressed', String(start));
   if (subtitle && start) subtitle.textContent = TOOLS_SUBTITLE;
   for (const [page, on] of [[mainPage, !start], [toolsPage, start]] as const) {
@@ -120,6 +122,9 @@ export function mountDevtoolsShell(): DevtoolsShell | null {
   return {
     addSection: (section) => toolsPage.append(section),
     refreshOverrides,
-    onOpenChange: (listener) => listeners.push(listener),
+    onOpenChange: (listener) => {
+      listeners.push(listener);
+      listener(isOpen);
+    },
   };
 }

@@ -25,3 +25,5 @@ export const previewPlate: Seam['previewPlate'] = () => null;
 export const previewPopupNotice: Seam['previewPopupNotice'] = () => null;
 export const dismissLocal: Seam['dismissLocal'] = () => false;
 export const clearPreview: Seam['clearPreview'] = () => undefined;
+export const startDevtoolsContent: Seam['startDevtoolsContent'] = () => undefined;
+export const noteJoinAck: Seam['noteJoinAck'] = () => undefined;
