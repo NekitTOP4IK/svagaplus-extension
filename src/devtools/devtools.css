@@ -380,3 +380,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.svp-dt-tool--stacked .svp-dt-row {
+  align-items: stretch;
+}
+
+.svp-dt-tool--stacked .svp-dt-row > .svp-dt-inline,
+.svp-dt-tool--stacked .svp-dt-row > .svp-dt-info,
+.svp-dt-tool--stacked .svp-dt-row > .svp-dt-note,
+.svp-dt-tool--stacked .svp-dt-row > .svp-dt-row {
+  flex: 1 1 100%;
+}

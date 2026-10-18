@@ -20,6 +20,11 @@ export interface RoomInfo {
   offline: boolean;
 }
 
+export interface ContentDevDeps {
+  refreshCurrentChannel(): void;
+  inspectViewer(login: string): unknown;
+}
+
 type RawSocket = IoSocket & {
   onAny?: (listener: (event: string, ...args: unknown[]) => void) => unknown;
   io?: { on?: (event: string, handler: (...args: unknown[]) => void) => unknown; engine?: { close?: () => void } };
@@ -82,8 +87,13 @@ function room(): RoomInfo {
   };
 }
 
-function answer(message: { type: string; since?: unknown; on?: unknown }): unknown {
+function answer(message: { type: string; since?: unknown; on?: unknown; login?: unknown }, deps: ContentDevDeps): unknown {
   switch (message.type) {
+    case 'devtools:resetTab':
+      deps.refreshCurrentChannel();
+      return { ok: true };
+    case 'devtools:inspectTab':
+      return typeof message.login === 'string' ? deps.inspectViewer(message.login) : null;
     case 'devtools:room':
       return room();
     case 'devtools:drop':
@@ -102,13 +112,13 @@ function answer(message: { type: string; since?: unknown; on?: unknown }): unkno
   }
 }
 
-export function startDevtoolsContent(): void {
+export function startDevtoolsContent(deps: ContentDevDeps): void {
   useSocketDevHooks({ tap, blocked: () => offline });
   browser.runtime.onMessage.addListener((message: unknown) => {
     if (!message || typeof message !== 'object') return undefined;
     const type = (message as { type?: unknown }).type;
     if (typeof type !== 'string' || !type.startsWith('devtools:')) return undefined;
-    const reply = answer(message as { type: string });
+    const reply = answer(message as { type: string }, deps);
     return reply === undefined ? undefined : Promise.resolve(reply);
   });
 }

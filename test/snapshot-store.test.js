@@ -340,3 +340,25 @@ test('a channel that turns unknown drops its stored snapshot', async () => {
   assert.equal(await restarted.store.open('olesha'), 'unknown');
   assert.equal(storage.values.has('channel-snapshot:olesha'), false);
 });
+
+test('clear drops entries and stored copies', async () => {
+  const storage = memoryStorage();
+  const { store, calls } = harness([okSnapshot(10, 3, { alice: ALICE }), okSnapshot(11, 3, { alice: ALICE })], { storage });
+  assert.equal(await store.open('olesha'), 'snapshot');
+  await wait(0);
+  assert.equal(storage.values.size, 1);
+
+  await store.clear();
+  assert.equal(storage.values.size, 0);
+  assert.equal(store.describe('olesha'), null);
+
+  assert.equal(await store.open('olesha'), 'snapshot');
+  assert.equal(calls[1].headers['If-None-Match'], undefined);
+});
+
+test('describe reports mode and revisions', async () => {
+  const { store } = harness([okSnapshot(10, 3, { alice: ALICE, bob: ALICE })]);
+  assert.equal(store.describe('olesha'), null);
+  await store.open('olesha');
+  assert.deepEqual(store.describe('olesha'), { mode: 'snapshot', rev: 10, globalRev: 3, etag: '"10.3"', viewers: 2 });
+});

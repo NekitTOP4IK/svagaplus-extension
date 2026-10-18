@@ -8,6 +8,7 @@ export const DEVTOOLS_MARKER = 'svp-devtools';
 
 export type { DevOverrides } from './model';
 export type { BackgroundDevDeps } from './background';
+export type { ContentDevDeps } from './content';
 
 export { startDevtoolsPopup } from './popup';
 export {

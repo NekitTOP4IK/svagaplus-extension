@@ -54,6 +54,14 @@ type Entry = {
   restoring: Promise<void> | null;
 };
 
+export type SnapshotDescription = {
+  mode: SnapshotMode | null;
+  rev: number;
+  globalRev: number;
+  etag: string | null;
+  viewers: number;
+};
+
 export type SnapshotStorage = {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
@@ -198,6 +206,24 @@ export class ChannelSnapshotStore {
   revisionOf(channel: string): number | null {
     const entry = this.entries.get(channel);
     return entry?.mode === 'snapshot' ? entry.rev : null;
+  }
+
+  describe(channel: string): SnapshotDescription | null {
+    const entry = this.entries.get(channel);
+    if (!entry) return null;
+    const viewers = entry.data ? Object.keys(entry.data.viewers).length : 0;
+    return { mode: entry.mode, rev: entry.rev, globalRev: entry.globalRev, etag: entry.etag, viewers };
+  }
+
+  async clear(): Promise<void> {
+    const channels = Array.from(this.entries.keys());
+    for (const entry of this.entries.values()) {
+      if (entry.refetchTimer) clearTimeout(entry.refetchTimer);
+      if (entry.holdTimer) clearTimeout(entry.holdTimer);
+    }
+    this.entries.clear();
+    const storage = this.options.storage;
+    if (storage) await Promise.all(channels.map((channel) => storage.remove(STORAGE_KEY_PREFIX + channel).catch(() => {})));
   }
 
   private dispatch(channel: string, event: QueuedEvent): void {

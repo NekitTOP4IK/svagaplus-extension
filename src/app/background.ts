@@ -21,7 +21,9 @@ import {
   deleteAlias,
   exportAliases,
   fetchRatingForCard,
+  clearRatingCache,
   getAliases,
+  peekRatingCache,
   getUserRating,
   importAliases,
   refreshMe,
@@ -31,7 +33,7 @@ import {
 } from '../features/social-rating/background';
 import { apiCooldown, channelBadgesKey } from '../shared/request-cooldown';
 import { checkForUpdate, startUpdateChecks } from '../features/update-notice/background';
-import { handleDevtoolsMessage } from '../devtools/seam';
+import { handleDevtoolsMessage, type BackgroundDevDeps } from '../devtools/seam';
 import { startBannerChecks } from '../features/banners/background';
 import { ChannelSnapshotStore, type SnapshotEvent, type SnapshotStorage } from '../features/tribute-badges/snapshot-store';
 
@@ -945,6 +947,30 @@ async function broadcastSettingsChanged(settings: ExtensionSettings): Promise<vo
   }));
 }
 
+// В prod webpack сворачивает условие в false и выбрасывает объект целиком.
+const devtoolsDeps: BackgroundDevDeps | null = __BUILD_CHANNEL__ === 'staging'
+  ? {
+    checkForUpdate,
+    clearBadges: () => {
+      for (const key of new Set([...channelBadgeViewersCache.keys(), ...channelBadgeViewerInflight.keys()])) {
+        const separator = key.indexOf(':');
+        if (separator >= 0) bumpChannelBadgeGeneration(key.slice(0, separator), key.slice(separator + 1));
+      }
+      channelBadgeViewersCache.clear();
+      channelBadgeViewerIndex.clear();
+      channelBadgeAssetsCache.clear();
+      channelBadgeFontPresetsCache.clear();
+      badgeCardCache.clear();
+    },
+    snapshots: channelSnapshots,
+    cooldown: apiCooldown,
+    clearRatings: clearRatingCache,
+    peekBadges: (channel, login) => channelBadgeViewersCache.get(channelViewerKey(channel, login))?.data ?? null,
+    peekRating: peekRatingCache,
+    aliases: getAliases,
+  }
+  : null;
+
 browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime.MessageSender): Promise<unknown> | undefined => {
   if (sender.id && sender.id !== browser.runtime.id) return undefined;
   if (!message || typeof message !== 'object' || typeof (message as { type?: unknown }).type !== 'string') return undefined;
@@ -1139,9 +1165,7 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
       return typeof url === 'string' ? fetchImageAsDataUrl(url) : badRequest();
     }
     default:
-      // В prod ветка вырезается webpack'ом, так что зависимости инструментов не попадают в бандл.
-      if (__BUILD_CHANNEL__ === 'staging') return handleDevtoolsMessage(message as { type: string }, { checkForUpdate });
-      return undefined;
+      return devtoolsDeps ? handleDevtoolsMessage(message as { type: string }, devtoolsDeps) : undefined;
   }
 });
 

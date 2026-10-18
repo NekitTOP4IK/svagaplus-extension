@@ -1112,3 +1112,24 @@ export function subscribeRealtimeChannel(handlers: {
     if (handlers.onBadgeGrantsUpdated) badgeGrantListeners.delete(handlers.onBadgeGrantsUpdated);
   };
 }
+
+/** Перерисовка текущего канала после сброса кэшей в фоне; в отличие от channel_refresh — без джиттера и без повторной инвалидации фона. */
+export function refreshCurrentChannel(): void {
+  const channelName = currentChannelName;
+  if (!channelName) return;
+  channelStyles.clearChannel(channelName);
+  scheduleDynamicStyles();
+  invalidateViewerBadgeCache(channelName);
+  void fetchBadges(channelName);
+}
+
+export function inspectViewer(login: string): { channel: string | null; style: unknown; cached: unknown } {
+  const channelName = currentChannelName;
+  const normalized = normalizeLogin(login);
+  if (!channelName || !normalized) return { channel: channelName, style: null, cached: null };
+  return {
+    channel: channelName,
+    style: channelStyles.usersFor(channelName)[normalized] ?? null,
+    cached: viewerBadgeCache[viewerBadgeKey(channelName, normalized)] ?? null,
+  };
+}
