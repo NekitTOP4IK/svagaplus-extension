@@ -286,6 +286,48 @@ test('user_update that cannot be patched refetches', async () => {
   assert.equal(calls.length, 2);
 });
 
+// Every open chat of a channel gets the same socket event: refetching all at once
+// sent ~180 snapshot requests within two seconds on prod (30.10.2026).
+const SPREAD = { jitterMs: 200, random: () => 0.5 };
+
+test('a gap refetch waits its jitter instead of firing with every other chat', async () => {
+  const { store, calls } = harness([okSnapshot(10, 3), okSnapshot(13, 3)], SPREAD);
+  await store.open('olesha');
+  store.event('olesha', { type: 'user_update', rev: 12, data: { twitch_username: 'bob', badge_ids: [] } });
+  await wait(60);
+  assert.equal(calls.length, 1);
+  await store.answer('olesha', ['bob']);
+  assert.equal(calls.length, 2);
+});
+
+test('a user_update that cannot be patched refetches after its jitter', async () => {
+  const { store, calls } = harness([okSnapshot(10, 3), okSnapshot(11, 3)], SPREAD);
+  await store.open('olesha');
+  store.event('olesha', { type: 'user_update', rev: 11, data: { twitch_username: 'bob' } });
+  await wait(40);
+  assert.equal(calls.length, 1);
+  await store.answer('olesha', ['bob']);
+  assert.equal(calls.length, 2);
+});
+
+test('a user_update without rev that cannot be patched refetches after its jitter', async () => {
+  const { store, calls } = harness([okSnapshot(10, 3), okSnapshot(10, 3)], SPREAD);
+  await store.open('olesha');
+  store.event('olesha', { type: 'user_update', data: { twitch_username: 'alice' } });
+  await wait(40);
+  assert.equal(calls.length, 1);
+  await store.answer('olesha', ['alice']);
+  assert.equal(calls.length, 2);
+});
+
+test('the own join ack still refetches at once', async () => {
+  const { store, calls } = harness([okSnapshot(10, 3), okSnapshot(12, 3)], { jitterMs: 10_000, random: () => 0.99 });
+  await store.open('olesha');
+  store.sync('olesha', 12, 3, false);
+  await wait(20);
+  assert.equal(calls.length, 2);
+});
+
 function memoryStorage(initial = {}) {
   const values = new Map(Object.entries(initial));
   return {

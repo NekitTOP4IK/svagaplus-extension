@@ -440,9 +440,11 @@ export class ChannelSnapshotStore {
     }
   }
 
+  // Every open chat of the channel gets the same user_update, so its refetches are
+  // spread like channel_refresh: at once they hit the backend as one burst.
   private handleUserUpdate(channel: string, entry: Entry, event: SnapshotEvent): void {
     if (!isRev(event.rev)) {
-      if (!this.patchViewer(entry, event)) this.scheduleRefetch(channel, entry, false);
+      if (!this.patchViewer(entry, event)) this.scheduleRefetch(channel, entry, true);
       return;
     }
     if (event.rev <= entry.rev) return;
@@ -450,7 +452,7 @@ export class ChannelSnapshotStore {
       entry.held.set(event.rev, event);
       entry.holdTimer ??= setTimeout(() => {
         entry.holdTimer = null;
-        this.scheduleRefetch(channel, entry, false);
+        this.scheduleRefetch(channel, entry, true);
       }, this.holdMs);
       return;
     }
@@ -458,7 +460,7 @@ export class ChannelSnapshotStore {
     let next: SnapshotEvent | undefined = event;
     while (next && isRev(next.rev)) {
       if (!this.patchViewer(entry, next)) {
-        this.scheduleRefetch(channel, entry, false);
+        this.scheduleRefetch(channel, entry, true);
         return;
       }
       entry.rev = next.rev;
