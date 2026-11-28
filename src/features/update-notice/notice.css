@@ -239,6 +239,27 @@
   white-space: normal;
 }
 
+.svp-notice__top--text {
+  align-items: flex-start;
+}
+
+/* В шапке включён перенос ради чипов техработ: без flex: 1 длинный текст уехал бы под иконку целиком. */
+.svp-notice__heading--text {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.svp-notice__heading--text > .svp-notice__icon {
+  margin-top: 2px;
+}
+
+.svp-notice__heading--text > .svp-notice__title,
+.svp-notice__heading--text > .svp-notice__message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .svp-notice__lead {
   font-weight: 600;
 }
@@ -281,6 +302,10 @@
 
 .svp-notice__muted {
   color: var(--n-muted);
+}
+
+.update-notice-slot {
+  margin-bottom: 8px;
 }
 
 .update-notice-slot:empty {

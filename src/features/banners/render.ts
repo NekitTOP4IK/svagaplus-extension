@@ -81,6 +81,9 @@ export function renderBanner(
   body.classList.add('svp-notice__body--stack');
   const top = element('div', 'svp-notice__top');
   const heading = element('span', 'svp-notice__heading');
+  const message = element('div', 'svp-notice__message');
+  message.append(renderMarkdown(banner.message, frontendUrl));
+  const title = banner.title ? element('div', 'svp-notice__title', banner.title) : null;
   if (m) {
     heading.append(
       iconSvg(banner.type, null),
@@ -88,16 +91,16 @@ export function renderBanner(
       element('span', 'svp-notice__ver', formatMaintenanceRange(m)),
     );
   } else {
-    heading.append(iconSvg(banner.type, TYPE_LABELS[banner.type]));
+    top.classList.add('svp-notice__top--text');
+    heading.classList.add('svp-notice__heading--text');
+    heading.append(iconSvg(banner.type, TYPE_LABELS[banner.type]), title ?? message);
   }
   top.append(heading);
   if (close) top.append(close);
   body.append(top);
 
-  if (banner.title) body.append(element('div', 'svp-notice__title', banner.title));
-  const message = element('div', 'svp-notice__message');
-  message.append(renderMarkdown(banner.message, frontendUrl));
-  body.append(message);
+  if (m && title) body.append(title);
+  if (m || title) body.append(message);
 
   const chips = affectedChips(banner);
   if (chips) body.append(chips);

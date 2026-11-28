@@ -1,10 +1,11 @@
 import browser from '../shared/browser';
 import { getExtensionSettings } from '../shared/storage';
-import { startTributeBadgesContent } from '../features/tribute-badges';
+import { inspectViewer, refreshCurrentChannel, startTributeBadgesContent } from '../features/tribute-badges';
 import { startSocialRatingContent } from '../features/social-rating';
 import { startChatNotices } from '../features/banners';
 import { startBannerStream } from '../features/banners/stream';
 import { startVodUnmuteContent, stopVodUnmuteContent } from '../features/vod-unmute';
+import { startDevtoolsContent } from '../devtools/seam';
 
 let socialRatingStarted = false;
 
@@ -38,6 +39,12 @@ function startSafely(start: () => void): void {
   }
 }
 
+function startDevtools(): void {
+  startDevtoolsContent({ refreshCurrentChannel, inspectViewer });
+}
+
+// Хуки сокета регистрируются до того, как первая фича создаст сокет.
+startSafely(startDevtools);
 startSafely(startBannerStream);
 startSafely(startChatNotices);
 startSafely(startTributeBadgesContent);

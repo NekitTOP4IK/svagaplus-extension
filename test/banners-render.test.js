@@ -210,3 +210,18 @@ test('the connection plate says it is reconnecting while there is no countdown',
   assert.ok(!plate.textContent.includes('Повтор'));
   assert.equal(plate.querySelector('a').href, 'https://status.svagaplus.com/');
 });
+
+test('an expanded plate puts the title next to the icon instead of a row of its own', () => {
+  const plate = renderBanner(banner({ type: 'info', title: 'Новости', message: 'Текст' }), 'expanded', NOW, FRONTEND, () => {});
+  const heading = plate.querySelector('.svp-notice__top .svp-notice__heading');
+  assert.ok(heading.querySelector('.svp-notice__icon'));
+  assert.equal(heading.querySelector('.svp-notice__title').textContent, 'Новости');
+  assert.equal(plate.querySelector('.svp-notice__message').textContent, 'Текст');
+});
+
+test('an expanded plate without a title puts the message next to the icon', () => {
+  const plate = renderBanner(banner({ type: 'info', title: null, message: 'Только **текст**' }), 'expanded', NOW, FRONTEND, () => {});
+  const heading = plate.querySelector('.svp-notice__top .svp-notice__heading');
+  assert.equal(heading.querySelector('.svp-notice__message').textContent, 'Только текст');
+  assert.equal(plate.querySelectorAll('.svp-notice__message').length, 1);
+});

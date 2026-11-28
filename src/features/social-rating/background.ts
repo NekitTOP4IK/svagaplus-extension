@@ -75,9 +75,17 @@ function setRatingCache(channelLogin: string, login: string, score: number, soci
   });
 }
 
-function clearAuthCaches(): void {
+export function clearRatingCache(): void {
   ratingCache.clear();
   ratingInflight.clear();
+}
+
+export function peekRatingCache(channelLogin: string, login: string): CardRating | null {
+  return ratingCache.get(ratingCacheKey(channelLogin, login))?.value ?? null;
+}
+
+function clearAuthCaches(): void {
+  clearRatingCache();
 }
 
 export async function getStored(): Promise<StoredAuth & StoredAliases> {
