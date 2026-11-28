@@ -59,6 +59,7 @@ export interface PopupView {
   telegramLinked: boolean;
   socialRatingEnabled: boolean;
   customNicknamesEnabled: boolean;
+  vodUnmuteEnabled: boolean;
   banner: PopupErrorBanner | null;
   metricsState: RatingViewState;
   /** Set when the panel has nothing to show and collapses into a grey strip. */
@@ -133,6 +134,7 @@ export function derivePopupView(state: PopupState): PopupView {
     telegramLinked,
     socialRatingEnabled: state.settings.socialRatingEnabled,
     customNicknamesEnabled: state.settings.customNicknamesEnabled,
+    vodUnmuteEnabled: state.settings.vodUnmuteEnabled,
     banner: state.banner,
     metricsState,
     metricsLock,

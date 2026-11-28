@@ -4,6 +4,7 @@ import { startTributeBadgesContent } from '../features/tribute-badges';
 import { startSocialRatingContent } from '../features/social-rating';
 import { startChatNotices } from '../features/banners';
 import { startBannerStream } from '../features/banners/stream';
+import { startVodUnmuteContent, stopVodUnmuteContent } from '../features/vod-unmute';
 
 let socialRatingStarted = false;
 
@@ -14,6 +15,18 @@ function maybeStartSocialRating(enabled: boolean): void {
     startSocialRatingContent();
   } catch {
     socialRatingStarted = false;
+  }
+}
+
+function applyVodUnmute(enabled: boolean): void {
+  if (!enabled) {
+    stopVodUnmuteContent();
+    return;
+  }
+  try {
+    startVodUnmuteContent();
+  } catch (error) {
+    console.warn('[Svaga+]', 'vod-unmute failed', error);
   }
 }
 
@@ -32,13 +45,15 @@ startSafely(startTributeBadgesContent);
 getExtensionSettings()
   .then((settings) => {
     maybeStartSocialRating(settings.socialRatingEnabled);
+    applyVodUnmute(settings.vodUnmuteEnabled);
   })
   .catch(() => undefined);
 
 browser.runtime.onMessage.addListener((message: unknown) => {
   if (!message || typeof message !== 'object') return undefined;
   if ((message as { type?: string }).type !== 'settings:changed') return undefined;
-  const settings = (message as { settings?: { socialRatingEnabled?: boolean } }).settings;
+  const settings = (message as { settings?: { socialRatingEnabled?: boolean; vodUnmuteEnabled?: boolean } }).settings;
   if (settings?.socialRatingEnabled) maybeStartSocialRating(true);
+  if (typeof settings?.vodUnmuteEnabled === 'boolean') applyVodUnmute(settings.vodUnmuteEnabled);
   return undefined;
 });
