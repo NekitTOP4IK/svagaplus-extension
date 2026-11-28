@@ -1,3 +1,4 @@
+import { info } from './log';
 import { parseVodIdFromUrl } from './model';
 import { createRangePlayer } from './player';
 import { renderSeekbarRanges } from './seekbar';
@@ -44,7 +45,10 @@ function sync(): void {
   currentSession?.dispose();
   currentSession = null;
   currentVodId = vodId;
-  if (vodId) currentSession = startSession(vodId);
+  if (vodId) {
+    info('session start', vodId);
+    currentSession = startSession(vodId);
+  }
 }
 
 // Twitch меняет адрес из основного мира страницы, а патч history из content script

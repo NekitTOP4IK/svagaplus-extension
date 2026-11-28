@@ -1,3 +1,4 @@
+import { info, warn } from './log';
 import { buildCdnRanges, type AudioPlaylist, type MuteInfo, type RestoreRange } from './model';
 import type { RangePlayer } from './player';
 import type { renderSeekbarRanges } from './seekbar';
@@ -22,10 +23,6 @@ export type SessionDeps = {
   document: Document;
   currentVodId: () => string | null;
 };
-
-function warn(...args: unknown[]): void {
-  console.warn('[Svaga+]', 'vod-unmute', ...args);
-}
 
 export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): void; ready: Promise<void> } {
   let disposed = false;
@@ -118,16 +115,27 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
   }
 
   async function prepare(): Promise<void> {
-    const info = await deps.fetchMuteInfo(vodId);
-    if (disposed || !info || !info.ranges.length) return;
+    const mute = await deps.fetchMuteInfo(vodId);
+    if (disposed) return;
+    if (!mute) {
+      warn('no mute info', vodId);
+      return;
+    }
+    info('VOD', vodId, 'muted ranges', mute.ranges.length);
+    if (!mute.ranges.length) return;
     const playlist = await deps.fetchAudioPlaylist(vodId);
     if (disposed || !playlist) return;
-    const candidates = buildCdnRanges(playlist, info.ranges);
+    if (!playlist.initUri) {
+      info('TS playlist, Twitch CDN has no originals', vodId);
+      return;
+    }
+    const candidates = buildCdnRanges(playlist, mute.ranges);
     const reachable = await Promise.all(candidates.map((range) => deps.isReachable(range.segments[0].url)));
     if (disposed) return;
     ranges = candidates.filter((_, index) => reachable[index]);
+    info('restorable ranges', ranges.length, 'of', candidates.length);
     if (!ranges.length) return;
-    overlay = deps.renderSeekbar(deps.document, info.lengthSeconds, ranges.map(({ start, end, source }) => ({ start, end, source })));
+    overlay = deps.renderSeekbar(deps.document, mute.lengthSeconds, ranges.map(({ start, end, source }) => ({ start, end, source })));
     player = deps.createPlayer();
     timer = deps.setInterval(tick, TICK_MS);
   }
