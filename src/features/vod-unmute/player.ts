@@ -1,3 +1,4 @@
+import { warn } from './log';
 import type { RestoreRange, RestoreSegment } from './model';
 
 const AUDIO_MIME = 'audio/mp4; codecs="mp4a.40.2"';
@@ -8,10 +9,6 @@ export interface RangePlayer {
   readonly loaded: RestoreRange | null;
   load(range: RestoreRange, fromTime: number): Promise<boolean | null>;
   dispose(): void;
-}
-
-function warn(...args: unknown[]): void {
-  console.warn('[Svaga+]', 'vod-unmute', ...args);
 }
 
 export const AHEAD_SEC = 60;

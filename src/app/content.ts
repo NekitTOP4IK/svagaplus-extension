@@ -26,7 +26,7 @@ function applyVodUnmute(enabled: boolean): void {
   try {
     startVodUnmuteContent();
   } catch (error) {
-    console.warn('[Svaga+]', 'vod-unmute failed', error);
+    console.warn('[Svaga+ vod-unmute]', 'start failed', error);
   }
 }
 
