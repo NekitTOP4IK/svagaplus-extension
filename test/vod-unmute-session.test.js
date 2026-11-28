@@ -29,7 +29,7 @@ function fakeVideo(patch = {}) {
   };
 }
 
-function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, loadResult = true, video = fakeVideo() } = {}) {
+function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, loadResult = true, video = fakeVideo(), vodId = () => '42' } = {}) {
   const calls = { players: [], seekbars: [], intervals: [], cleared: 0, loads: [] };
   let resolveMute;
   const deps = {
@@ -54,8 +54,9 @@ function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, loa
         disposed: false,
         load(range, fromTime) {
           calls.loads.push({ range, fromTime });
-          if (loadResult === true) player.loaded = range;
-          return Promise.resolve(loadResult);
+          const result = typeof loadResult === 'function' ? loadResult(calls.loads.length) : loadResult;
+          player.loaded = result === true ? range : result === false ? null : player.loaded;
+          return Promise.resolve(result);
         },
         dispose() { player.disposed = true; },
       };
@@ -72,6 +73,7 @@ function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, loa
     clearInterval: () => { calls.cleared++; },
     now: () => 0,
     document: {},
+    currentVodId: vodId,
   };
   const session = startVodSession('42', deps);
   const answer = (value) => resolveMute(value);
@@ -196,4 +198,45 @@ test('dispose stops the timer and removes player and seekbar', async () => {
   assert.equal(s.calls.players[0].disposed, true);
   assert.equal(s.calls.seekbars[0].disposed, true);
   assert.equal(s.video.listeners.size, 0);
+});
+
+test('a loaded range is topped up from the current time on every tick', async () => {
+  const s = setup({ video: fakeVideo({ currentTime: 125 }) });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  s.tick();
+  await flush();
+  s.video.currentTime = 140;
+  s.tick();
+  assert.equal(s.calls.loads.length, 2);
+  assert.equal(s.calls.loads[1].fromTime, 140);
+});
+
+test('a range whose background loading later fails is dropped', async () => {
+  const s = setup({ loadResult: (n) => n === 1, video: fakeVideo({ currentTime: 125 }) });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  s.tick();
+  await flush();
+  assert.equal(s.calls.seekbars[0].ranges.length, 1);
+  s.tick();
+  await flush();
+  assert.deepEqual(s.calls.seekbars[0].ranges, []);
+});
+
+test('ticks stay silent once the page shows another VOD', async () => {
+  let current = '42';
+  const s = setup({ video: fakeVideo({ currentTime: 130 }), vodId: () => current });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  s.tick();
+  await flush();
+  s.tick();
+  const element = s.calls.players[0].element;
+  assert.equal(element.paused, false);
+  current = '99';
+  const loadsBefore = s.calls.loads.length;
+  s.tick();
+  assert.equal(element.paused, true);
+  assert.equal(s.calls.loads.length, loadsBefore);
 });

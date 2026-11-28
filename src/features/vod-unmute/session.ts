@@ -20,6 +20,7 @@ export type SessionDeps = {
   clearInterval: (id: unknown) => void;
   now: () => number;
   document: Document;
+  currentVodId: () => string | null;
 };
 
 function warn(...args: unknown[]): void {
@@ -67,16 +68,21 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
     bind(video);
     if (!video) return;
     const current = player;
+    const element = current.element;
+    // Twitch переиспользует тот же <video> после SPA-перехода, а смену адреса мы видим с задержкой.
+    if (deps.currentVodId() !== vodId) {
+      if (!element.paused) element.pause();
+      return;
+    }
     const time = video.currentTime;
 
     const target = targetRange(time);
-    if (target && current.loaded !== target) {
+    if (target) {
       void current.load(target, Math.max(time, target.start)).then((ok) => {
         if (ok === false && !disposed) drop(target);
       });
     }
 
-    const element = current.element;
     const before = sync.disabled.length;
     const { action, state } = decideSync(
       {

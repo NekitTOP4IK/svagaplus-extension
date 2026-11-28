@@ -85,3 +85,14 @@ test('popstate is picked up', () => {
   window.dispatchEvent(new window.PopStateEvent('popstate'));
   assert.deepEqual(r.sessions.map((s) => s.vodId), ['111', '444']);
 });
+
+test('the URL poll catches navigation the history patch cannot see', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const r = recorder();
+  startVodUnmuteContent(r);
+  dom.window.History.prototype.pushState.call(history, {}, '', '/videos/555');
+  assert.equal(r.sessions.length, 1);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(r.sessions.map((s) => s.vodId), ['111', '555']);
+  assert.equal(r.sessions[0].disposed, true);
+});

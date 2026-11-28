@@ -32,6 +32,7 @@ function defaultStartSession(vodId: string): Session {
     clearInterval: (id) => clearInterval(id as ReturnType<typeof setInterval>),
     now: () => Date.now(),
     document,
+    currentVodId: () => parseVodIdFromUrl(location.href),
   };
   return startVodSession(vodId, deps);
 }
