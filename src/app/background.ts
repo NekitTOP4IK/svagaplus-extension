@@ -976,6 +976,10 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
         if (typeof patch.customNicknamesEnabled !== 'boolean') return badRequest();
         nextPatch.customNicknamesEnabled = patch.customNicknamesEnabled;
       }
+      if ('vodUnmuteEnabled' in patch) {
+        if (typeof patch.vodUnmuteEnabled !== 'boolean') return badRequest();
+        nextPatch.vodUnmuteEnabled = patch.vodUnmuteEnabled;
+      }
 
       return setExtensionSettings(nextPatch).then(async (settings) => {
         await broadcastSettingsChanged(settings);

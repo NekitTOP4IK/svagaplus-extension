@@ -1,0 +1,10 @@
+.svp-vod-range {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  pointer-events: none;
+}
+
+.svp-vod-range--cdn {
+  background-color: rgba(74, 222, 128, 0.6);
+}

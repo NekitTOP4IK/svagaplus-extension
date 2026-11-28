@@ -11,6 +11,7 @@ const VIEWER_AUTH_FEEDBACK_KEY = 'svagaplus_viewer_auth_feedback';
 export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   socialRatingEnabled: true,
   customNicknamesEnabled: true,
+  vodUnmuteEnabled: true,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -32,6 +33,9 @@ export async function getExtensionSettings(): Promise<ExtensionSettings> {
     customNicknamesEnabled: typeof stored.customNicknamesEnabled === 'boolean'
       ? stored.customNicknamesEnabled
       : DEFAULT_EXTENSION_SETTINGS.customNicknamesEnabled,
+    vodUnmuteEnabled: typeof stored.vodUnmuteEnabled === 'boolean'
+      ? stored.vodUnmuteEnabled
+      : DEFAULT_EXTENSION_SETTINGS.vodUnmuteEnabled,
   };
 }
 
@@ -44,6 +48,9 @@ export async function setExtensionSettings(patch: Partial<ExtensionSettings>): P
     customNicknamesEnabled: typeof patch.customNicknamesEnabled === 'boolean'
       ? patch.customNicknamesEnabled
       : current.customNicknamesEnabled,
+    vodUnmuteEnabled: typeof patch.vodUnmuteEnabled === 'boolean'
+      ? patch.vodUnmuteEnabled
+      : current.vodUnmuteEnabled,
   };
   await browser.storage.local.set({ [SETTINGS_KEY]: next });
   return next;

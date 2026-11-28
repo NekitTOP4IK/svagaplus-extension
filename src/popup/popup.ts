@@ -49,6 +49,7 @@ type AliasExportResponse = { data?: AliasItem[]; count?: number };
 const DEFAULT_SETTINGS: ExtensionSettings = {
   socialRatingEnabled: true,
   customNicknamesEnabled: true,
+  vodUnmuteEnabled: true,
 };
 
 const state: PopupState = {
@@ -175,6 +176,7 @@ function render(): void {
   const secondary = $('secondaryAction') as HTMLButtonElement | null;
   const socialRatingToggle = $('socialRatingToggle') as HTMLInputElement | null;
   const customNicknamesToggle = $('customNicknamesToggle') as HTMLInputElement | null;
+  const vodUnmuteToggle = $('vodUnmuteToggle') as HTMLInputElement | null;
   if (primary) primary.disabled = view.busy;
   if (secondary) secondary.disabled = view.busy;
   if (socialRatingToggle) {
@@ -184,6 +186,10 @@ function render(): void {
   if (customNicknamesToggle) {
     customNicknamesToggle.disabled = view.busy;
     customNicknamesToggle.checked = view.customNicknamesEnabled;
+  }
+  if (vodUnmuteToggle) {
+    vodUnmuteToggle.disabled = view.busy;
+    vodUnmuteToggle.checked = view.vodUnmuteEnabled;
   }
 
   if (view.accountView === 'connected') {
@@ -533,6 +539,11 @@ function bindEvents(): void {
   const customNicknamesToggle = $('customNicknamesToggle') as HTMLInputElement | null;
   customNicknamesToggle?.addEventListener('change', () => {
     void onToggleChange(customNicknamesToggle, 'customNicknamesEnabled');
+  });
+
+  const vodUnmuteToggle = $('vodUnmuteToggle') as HTMLInputElement | null;
+  vodUnmuteToggle?.addEventListener('change', () => {
+    void onToggleChange(vodUnmuteToggle, 'vodUnmuteEnabled');
   });
 }
 

@@ -23,7 +23,8 @@
       ],
       "css": [
         "src/features/tribute-badges/styles.css",
-        "src/features/update-notice/notice.css"
+        "src/features/update-notice/notice.css",
+        "src/features/vod-unmute/styles.css"
       ],
       "run_at": "document_end"
     }

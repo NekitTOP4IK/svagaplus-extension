@@ -1,6 +1,7 @@
 export interface ExtensionSettings {
   socialRatingEnabled: boolean;
   customNicknamesEnabled: boolean;
+  vodUnmuteEnabled: boolean;
 }
 
 export interface ViewerAccount {
