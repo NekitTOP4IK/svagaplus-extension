@@ -1,10 +1,20 @@
 import { warn } from './log';
-import { parseMediaPlaylist, parseMuteInfo, pickAudioOnlyUrl, type AudioPlaylist, type MuteInfo } from './model';
+import {
+  parseDecodeTime,
+  parseMediaPlaylist,
+  parseMuteInfo,
+  parseTimescale,
+  pickAudioOnlyUrl,
+  pickRenditions,
+  type AudioPlaylist,
+  type MuteInfo,
+} from './model';
 
 const GQL_URL = 'https://gql.twitch.tv/gql';
 // Публичный Client-ID веб-плеера Twitch: с ним GQL отдаёт muteInfo и токен воспроизведения анонимно.
 const TWITCH_WEB_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
 const TIMEOUT_MS = 10_000;
+const SEGMENT_HEAD_BYTES = 4096;
 
 async function gql(query: string, variables: Record<string, unknown>): Promise<unknown | null> {
   try {
@@ -71,16 +81,63 @@ export async function fetchAudioPlaylist(vodId: string): Promise<AudioPlaylist |
     return null;
   }
   const playlist = await fetchText(playlistUrl);
-  return playlist ? parseMediaPlaylist(playlist, playlistUrl) : null;
+  return playlist && master ? { ...parseMediaPlaylist(playlist, playlistUrl), renditions: pickRenditions(master) } : null;
 }
 
-export async function isReachable(url: string): Promise<boolean> {
+async function fetchBytes(url: string, limit?: number): Promise<Uint8Array | null> {
   try {
-    const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (response.status !== 200) warn('segment status', response.status, url);
-    return response.status === 200;
+    const response = await fetch(url, {
+      headers: limit ? { Range: `bytes=0-${limit - 1}` } : undefined,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status !== 200 && response.status !== 206) {
+      warn('segment status', response.status, url);
+      return null;
+    }
+    return new Uint8Array(await response.arrayBuffer());
   } catch (error) {
     warn('segment check failed', url, error);
-    return false;
+    return null;
   }
+}
+
+const timescales = new Map<string, Promise<number | null>>();
+
+function timescaleOf(initUrl: string): Promise<number | null> {
+  let pending = timescales.get(initUrl);
+  if (!pending) {
+    pending = fetchBytes(initUrl).then((bytes) => (bytes ? parseTimescale(bytes) : null));
+    timescales.set(initUrl, pending);
+    void pending.then((value) => {
+      if (value === null) timescales.delete(initUrl);
+    });
+  }
+  return pending;
+}
+
+const CHECK_CONCURRENCY = 12;
+
+export async function segmentsExist(urls: string[]): Promise<boolean> {
+  let next = 0;
+  let ok = true;
+  const worker = async (): Promise<void> => {
+    while (ok && next < urls.length) {
+      const url = urls[next++];
+      if (!(await fetchBytes(url, 1))) ok = false;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, urls.length) }, worker));
+  return ok && urls.length > 0;
+}
+
+// null — сегмент недоступен; time: null — доступен, но время начала прочитать не вышло.
+export async function probeSegment(initUrl: string, url: string): Promise<{ time: number | null } | null> {
+  const [timescale, head] = await Promise.all([timescaleOf(initUrl), fetchBytes(url, SEGMENT_HEAD_BYTES)]);
+  if (!head) return null;
+  const decodeTime = parseDecodeTime(head);
+  if (timescale === null || decodeTime === null) {
+    warn('no decode time', url);
+    return { time: null };
+  }
+  return { time: decodeTime / timescale };
 }

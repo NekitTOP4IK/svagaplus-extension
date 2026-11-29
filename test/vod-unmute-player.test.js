@@ -33,3 +33,4 @@ test('waitForEvent resolves when the event fires', async () => {
 test('waitForEvent rejects when the event never fires', async () => {
   await assert.rejects(waitForEvent(new EventTarget(), 'sourceopen', 20));
 });
+

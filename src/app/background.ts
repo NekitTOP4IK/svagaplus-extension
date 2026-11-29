@@ -21,7 +21,9 @@ import {
   deleteAlias,
   exportAliases,
   fetchRatingForCard,
+  clearRatingCache,
   getAliases,
+  peekRatingCache,
   getUserRating,
   importAliases,
   refreshMe,
@@ -30,9 +32,11 @@ import {
   syncAliasesWithServer,
 } from '../features/social-rating/background';
 import { apiCooldown, channelBadgesKey } from '../shared/request-cooldown';
-import { startUpdateChecks } from '../features/update-notice/background';
+import { checkForUpdate, startUpdateChecks } from '../features/update-notice/background';
+import { handleDevtoolsMessage, withRatingOverride, type BackgroundDevDeps } from '../devtools/seam';
 import { startBannerChecks } from '../features/banners/background';
 import { ChannelSnapshotStore, type SnapshotEvent, type SnapshotStorage } from '../features/tribute-badges/snapshot-store';
+import { handleVodUnmuteMessage, startVodUnmuteBackground } from '../features/vod-unmute/background';
 
 type ViewerAccountResponse = {
   ok: true;
@@ -53,6 +57,8 @@ type ViewerConnectResponse =
     source?: ViewerAuthFeedback['source'];
     stage?: ViewerAuthFeedback['stage'];
   };
+
+declare const __BUILD_CHANNEL__: 'prod' | 'staging';
 
 const LOGIN_RE = /^[a-z0-9_]{3,25}$/;
 const MAX_ALIAS_LENGTH = 64;
@@ -942,9 +948,36 @@ async function broadcastSettingsChanged(settings: ExtensionSettings): Promise<vo
   }));
 }
 
+// В prod webpack сворачивает условие в false и выбрасывает объект целиком.
+const devtoolsDeps: BackgroundDevDeps | null = __BUILD_CHANNEL__ === 'staging'
+  ? {
+    checkForUpdate,
+    clearBadges: () => {
+      for (const key of new Set([...channelBadgeViewersCache.keys(), ...channelBadgeViewerInflight.keys()])) {
+        const separator = key.indexOf(':');
+        if (separator >= 0) bumpChannelBadgeGeneration(key.slice(0, separator), key.slice(separator + 1));
+      }
+      channelBadgeViewersCache.clear();
+      channelBadgeViewerIndex.clear();
+      channelBadgeAssetsCache.clear();
+      channelBadgeFontPresetsCache.clear();
+      badgeCardCache.clear();
+    },
+    snapshots: channelSnapshots,
+    cooldown: apiCooldown,
+    clearRatings: clearRatingCache,
+    peekBadges: (channel, login) => channelBadgeViewersCache.get(channelViewerKey(channel, login))?.data ?? null,
+    peekRating: peekRatingCache,
+    aliases: getAliases,
+  }
+  : null;
+
 browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime.MessageSender): Promise<unknown> | undefined => {
   if (sender.id && sender.id !== browser.runtime.id) return undefined;
   if (!message || typeof message !== 'object' || typeof (message as { type?: unknown }).type !== 'string') return undefined;
+
+  const vodUnmute = handleVodUnmuteMessage((message as { type: string }).type, message, sender);
+  if (vodUnmute) return vodUnmute;
 
   switch ((message as { type: string }).type) {
     case 'viewer:startConnect':
@@ -989,13 +1022,13 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
     case 'GET_USER_RATING': {
       const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
       if (!channelLogin) return badRequest();
-      return getUserRating(channelLogin);
+      return getUserRating(channelLogin).then((rating) => withRatingOverride(null, rating));
     }
     case 'FETCH_RATING': {
       const login = normalizeLogin((message as { login?: unknown }).login);
       const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
       if (!login || !channelLogin) return badRequest();
-      return fetchRatingForCard(login, channelLogin);
+      return fetchRatingForCard(login, channelLogin).then((rating) => withRatingOverride(login, rating));
     }
     case 'FETCH_BADGE_CARD': {
       const page = (message as { page?: unknown }).page;
@@ -1140,7 +1173,7 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
       return typeof url === 'string' ? fetchImageAsDataUrl(url) : badRequest();
     }
     default:
-      return undefined;
+      return devtoolsDeps ? handleDevtoolsMessage(message as { type: string }, devtoolsDeps) : undefined;
   }
 });
 
@@ -1150,6 +1183,7 @@ browser.runtime.onInstalled.addListener(() => {
 
 startUpdateChecks();
 startBannerChecks();
+startVodUnmuteBackground();
 
 browser.runtime.onStartup.addListener(() => {
   void validateStoredAccount();

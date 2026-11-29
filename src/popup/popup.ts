@@ -6,6 +6,7 @@ import { aliasExportFilename, formatAliasCount, parseAliasImport, toSortedAliasI
 import { buildPopupErrorBanner, type PopupErrorBanner } from './error-banner';
 import { startPopupUpdateNotice } from '../features/update-notice';
 import { startPopupBanners } from '../features/banners';
+import { startDevtoolsPopup } from '../devtools/seam';
 import { derivePopupView, shouldApplyMetricsResponse, type AccountView, type PopupMetricsState, type PopupRating, type PopupState, type UiStatus } from './view-model';
 
 type ViewerAccountResponse = {
@@ -554,6 +555,7 @@ const updateNotice = document.getElementById('updateNotice');
 if (updateNotice) startPopupUpdateNotice(updateNotice);
 const bannerStack = document.getElementById('bannerStack');
 if (bannerStack) startPopupBanners(bannerStack);
+startDevtoolsPopup();
 void loadState();
 void loadAliases();
 

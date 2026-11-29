@@ -7,10 +7,13 @@
     "storage",
     "alarms",
     "identity",
-    "tabs"
+    "tabs",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
-    "__BACKEND_URL__/*"
+    "__BACKEND_URL__/*",
+    "https://*.cloudfront.net/*",
+    "https://*.twitch.tv/*"
   ],
   "content_scripts": [
     {
