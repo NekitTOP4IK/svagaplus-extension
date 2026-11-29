@@ -301,10 +301,10 @@ test('the notice tells how many ranges come back and follows drops', async () =>
   const s = setup({ mute: [[120, 150], [300, 330]], loadResult: false, video: fakeVideo({ currentTime: 125 }) });
   s.answer(muteInfo([[120, 150], [300, 330], [500, 530]]));
   await s.session.ready;
-  assert.equal(s.calls.notices[0].text, 'вернёт звук в 2 из 3 заглушённых фрагментов. Они отмечены зелёным на полосе перемотки.');
+  assert.equal(s.calls.notices[0].text, 'попробует вернуть звук в 2 из 3 заглушённых фрагментов (если конечно мы их найдём на серверах). Размученные сегменты помечены зелёным на таймлайне.');
   s.tick();
   await flush();
-  assert.equal(s.calls.notices[0].text, 'вернёт звук в 1 из 3 заглушённых фрагментов. Они отмечены зелёным на полосе перемотки.');
+  assert.equal(s.calls.notices[0].text, 'попробует вернуть звук в 1 из 3 заглушённых фрагментов (если конечно мы их найдём на серверах). Размученные сегменты помечены зелёным на таймлайне.');
   s.session.dispose();
   assert.equal(s.calls.notices[0].disposed, true);
 });
@@ -313,7 +313,7 @@ test('the notice drops the count when every range comes back', async () => {
   const s = setup();
   s.answer(muteInfo([[120, 150]]));
   await s.session.ready;
-  assert.equal(s.calls.notices[0].text, 'вернёт звук в заглушённых фрагментах. Они отмечены зелёным на полосе перемотки.');
+  assert.equal(s.calls.notices[0].text, 'попробует вернуть звук в заглушённых фрагментах (если конечно мы их найдём на серверах). Размученные сегменты помечены зелёным на таймлайне.');
 });
 
 test('ranges take real start times from the segments and the VOD time base', async () => {

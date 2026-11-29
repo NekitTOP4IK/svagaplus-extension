@@ -15,15 +15,24 @@ function page(html = ALERT) {
 
 const twitch = (doc) => doc.querySelector('.muted-segments-alert__content p:not(.svp-muted-notice)');
 const ours = (doc) => [...doc.querySelectorAll('.svp-muted-notice')];
+const plate = (doc) => doc.querySelector('.muted-segments-alert__content');
 
 test('hides the Twitch text and shows ours in its typography', () => {
   const doc = page();
   renderMutedNotice(doc, 'вернёт звук.');
   assert.ok(twitch(doc).classList.contains('svp-muted-notice-hidden'));
   const [notice] = ours(doc);
-  assert.equal(notice.textContent, 'Свага+ вернёт звук.');
+  assert.equal(notice.textContent, 'СВАГА+ вернёт звук.');
   assert.ok(notice.classList.contains('CoreText-x'));
-  assert.equal(notice.querySelector('.svp-muted-notice__brand').textContent, 'Свага+');
+  assert.equal(notice.querySelector('.svp-muted-notice__brand').textContent, 'СВАГА+');
+});
+
+test('marks the alert plate itself so the stripe sits on its edge', () => {
+  const doc = page();
+  const notice = renderMutedNotice(doc, 'вернёт звук.');
+  assert.ok(plate(doc).classList.contains('svp-muted-notice-host'));
+  notice.dispose();
+  assert.equal(plate(doc).classList.contains('svp-muted-notice-host'), false);
 });
 
 test('waits for the alert to appear', async () => {
@@ -48,7 +57,7 @@ test('update changes the text and dispose brings the Twitch text back', async ()
   const doc = page();
   const notice = renderMutedNotice(doc, 'вернёт звук.');
   notice.update('вернёт звук в 1 из 3.');
-  assert.equal(ours(doc)[0].textContent, 'Свага+ вернёт звук в 1 из 3.');
+  assert.equal(ours(doc)[0].textContent, 'СВАГА+ вернёт звук в 1 из 3.');
   notice.dispose();
   assert.equal(ours(doc).length, 0);
   assert.equal(twitch(doc).classList.contains('svp-muted-notice-hidden'), false);
