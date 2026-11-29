@@ -28,6 +28,7 @@ export interface DevOverrides {
   localDismissed: number[];
   preview: DevPreview;
   ratings: Record<string, RatingOverride>;
+  vodOverlayOnly: boolean;
 }
 
 export const EMPTY_OVERRIDES: DevOverrides = {
@@ -37,6 +38,7 @@ export const EMPTY_OVERRIDES: DevOverrides = {
   localDismissed: [],
   preview: { update: null, connection: false },
   ratings: {},
+  vodOverlayOnly: false,
 };
 
 const INSTALL_OVERRIDES: InstallOverride[] = ['store', 'zip', 'firefox'];
@@ -92,6 +94,7 @@ export function parseOverrides(value: unknown): DevOverrides {
       connection: preview.connection === true,
     },
     ratings: parseRatings(value.ratings),
+    vodOverlayOnly: value.vodOverlayOnly === true,
   };
 }
 
@@ -103,6 +106,7 @@ export function describeOverrides(o: DevOverrides): string[] {
   if (o.preview.update) lines.push(`предпросмотр: ${PREVIEW_LABELS[o.preview.update]}`);
   if (o.preview.connection) lines.push('предпросмотр: соединение');
   for (const login of Object.keys(o.ratings)) lines.push(`рейтинг: ${login}`);
+  if (o.vodOverlayOnly) lines.push('анмут VOD: только оверлей');
   return lines;
 }
 

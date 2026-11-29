@@ -5,9 +5,12 @@ const {
   parseVodIdFromUrl,
   parseMuteInfo,
   pickAudioOnlyUrl,
+  pickRenditions,
   parseMediaPlaylist,
   unmutedName,
   buildCdnRanges,
+  parseTimescale,
+  parseDecodeTime,
 } = require('../dist-types/features/vod-unmute/model.js');
 
 const PLAYLIST_URL = 'https://x.net/abc/audio_only/index-muted-Q.m3u8';
@@ -71,6 +74,22 @@ test('pickAudioOnlyUrl takes the line after the audio_only STREAM-INF', () => {
   assert.equal(pickAudioOnlyUrl('#EXTM3U\n#EXT-X-STREAM-INF:VIDEO="chunked"\nhttps://x/chunked.m3u8'), null);
 });
 
+test('pickRenditions lists the directory of every variant once', () => {
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-STREAM-INF:BANDWIDTH=6000000,VIDEO="chunked"',
+    'https://x.cloudfront.net/abc/chunked/index-dvr.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3000000,VIDEO="720p60"',
+    'https://x.cloudfront.net/abc/720p60/index-dvr.m3u8?x=1',
+    '#EXT-X-STREAM-INF:BANDWIDTH=160000,VIDEO="audio_only"',
+    'https://x.cloudfront.net/abc/audio_only/index-dvr.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=160000,VIDEO="audio_only"',
+    'https://x.cloudfront.net/abc/audio_only/index-dvr.m3u8',
+  ].join('\n');
+  assert.deepEqual(pickRenditions(master), ['chunked', '720p60', 'audio_only']);
+  assert.deepEqual(pickRenditions('#EXTM3U'), []);
+});
+
 test('parseMediaPlaylist reads base URL, init, starts and muted flags', () => {
   const playlist = parseMediaPlaylist(mediaPlaylist(['0.mp4', '1-muted.mp4', '2.mp4']), PLAYLIST_URL);
   assert.equal(playlist.baseUrl, 'https://x.net/abc/audio_only/');
@@ -98,12 +117,29 @@ test('buildCdnRanges maps a mute range to unmuted segment URLs', () => {
   assert.equal(ranges[0].end, 150);
   assert.equal(ranges[0].source, 'cdn');
   assert.equal(ranges[0].initUrl, 'https://x.net/abc/audio_only/init-0.mp4');
+  assert.equal(ranges[0].playFrom, 110);
+  assert.equal(ranges[0].timeBase, null);
+  assert.equal(ranges[0].leadIn, true);
   assert.deepEqual(ranges[0].segments.map((s) => s.url), [
+    'https://x.net/abc/audio_only/11.mp4',
     'https://x.net/abc/audio_only/12-unmuted.mp4',
     'https://x.net/abc/audio_only/13-unmuted.mp4',
     'https://x.net/abc/audio_only/14-unmuted.mp4',
   ]);
-  assert.deepEqual(ranges[0].segments.map((s) => s.start), [120, 130, 140]);
+  assert.deepEqual(ranges[0].segments.map((s) => s.start), [110, 120, 130, 140]);
+});
+
+test('buildCdnRanges has no lead-in for a range at the very start', () => {
+  const [range] = buildCdnRanges(playlistOf(30, 0, 2), [{ offset: 0, duration: 30 }]);
+  assert.equal(range.playFrom, 0);
+  assert.equal(range.leadIn, false);
+  assert.equal(range.segments[0].url, 'https://x.net/abc/audio_only/0-unmuted.mp4');
+});
+
+test('buildCdnRanges takes the unmuted file for a muted lead-in', () => {
+  const ranges = buildCdnRanges(playlistOf(30, 9, 14), [{ offset: 90, duration: 30 }, { offset: 120, duration: 30 }]);
+  assert.equal(ranges[1].playFrom, 110);
+  assert.equal(ranges[1].segments[0].url, 'https://x.net/abc/audio_only/11-unmuted.mp4');
 });
 
 test('buildCdnRanges returns nothing for TS playlists', () => {
@@ -112,4 +148,60 @@ test('buildCdnRanges returns nothing for TS playlists', () => {
 
 test('buildCdnRanges skips a mute range without muted segments', () => {
   assert.deepEqual(buildCdnRanges(playlistOf(30, -1, -1), [{ offset: 120, duration: 30 }]), []);
+});
+
+function box(type, ...parts) {
+  const size = 8 + parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(size);
+  new DataView(out.buffer).setUint32(0, size);
+  out.set([...type].map((c) => c.charCodeAt(0)), 4);
+  let offset = 8;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function words(...values) {
+  const out = new Uint8Array(values.length * 4);
+  values.forEach((value, i) => new DataView(out.buffer).setUint32(i * 4, value));
+  return out;
+}
+
+function mdhd(version, timescale) {
+  return version
+    ? box('mdhd', words(0x01000000, 0, 0, 0, 0, timescale, 0, 0))
+    : box('mdhd', words(0, 0, 0, timescale, 0, 0));
+}
+
+function tfdt(version, value) {
+  return version ? box('tfdt', words(0x01000000, Math.floor(value / 2 ** 32), value % 2 ** 32)) : box('tfdt', words(0, value));
+}
+
+const init = (header) => box('moov', box('mvhd', words(0, 0, 0, 1000, 0)), box('trak', box('tkhd', words(0)), box('mdia', header)));
+const segment = (time, mdat = box('mdat', new Uint8Array(16))) => {
+  const moof = box('moof', box('mfhd', words(0, 1)), box('traf', box('tfhd', words(0x020000, 1)), time));
+  const out = new Uint8Array(moof.length + mdat.length);
+  out.set(moof);
+  out.set(mdat, moof.length);
+  return out;
+};
+
+test('parseTimescale reads mdhd of both versions', () => {
+  assert.equal(parseTimescale(init(mdhd(0, 48000))), 48000);
+  assert.equal(parseTimescale(init(mdhd(1, 44100))), 44100);
+  assert.equal(parseTimescale(new Uint8Array([1, 2, 3])), null);
+});
+
+test('parseDecodeTime reads the first tfdt of both versions', () => {
+  assert.equal(parseDecodeTime(segment(tfdt(1, 53858320))), 53858320);
+  assert.equal(parseDecodeTime(segment(tfdt(0, 2976784))), 2976784);
+  assert.equal(parseDecodeTime(segment(tfdt(1, 5 * 2 ** 32 + 7))), 5 * 2 ** 32 + 7);
+});
+
+test('parseDecodeTime works on a cut-off download', () => {
+  const full = segment(tfdt(1, 53858320), box('mdat', new Uint8Array(5000)));
+  assert.equal(parseDecodeTime(full.slice(0, 200)), 53858320);
+  assert.equal(parseDecodeTime(new Uint8Array(0)), null);
 });

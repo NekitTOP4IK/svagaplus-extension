@@ -13,6 +13,7 @@ const NO_OVERRIDES: DevOverrides = {
   localDismissed: [],
   preview: { update: null, connection: false },
   ratings: {},
+  vodOverlayOnly: false,
 };
 
 export const startDevtoolsPopup: Seam['startDevtoolsPopup'] = () => undefined;

@@ -131,7 +131,7 @@ export function createRangePlayer(): RangePlayer {
     const data = await downloadWithRetry(segment.url, state.signal);
     if (state.signal.aborted) return;
     await bufferOp(state.buffer, () => {
-      state.buffer.timestampOffset = segment.start;
+      if (state.range.timeBase === null) state.buffer.timestampOffset = segment.start;
       state.buffer.appendBuffer(data);
     });
     state.appended.add(index);
@@ -179,7 +179,9 @@ export function createRangePlayer(): RangePlayer {
     await waitForEvent(source, 'sourceopen');
     if (signal.aborted) return null;
     const buffer = source.addSourceBuffer(AUDIO_MIME);
-    buffer.mode = 'sequence';
+    // С известной базой звук ложится по своим меткам времени, как у видео Twitch; без неё — встык по плейлисту.
+    if (range.timeBase === null) buffer.mode = 'sequence';
+    else buffer.timestampOffset = -range.timeBase;
     const init = await downloadWithRetry(range.initUrl, signal);
     if (signal.aborted) return null;
     await bufferOp(buffer, () => buffer.appendBuffer(init));

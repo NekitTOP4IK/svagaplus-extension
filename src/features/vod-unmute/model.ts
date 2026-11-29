@@ -1,9 +1,19 @@
 export type MuteRange = { offset: number; duration: number };
 export type MuteInfo = { lengthSeconds: number; ranges: MuteRange[] };
 export type PlaylistSegment = { name: string; start: number; duration: number; muted: boolean };
-export type AudioPlaylist = { baseUrl: string; initUri: string | null; segments: PlaylistSegment[] };
+export type AudioPlaylist = { baseUrl: string; initUri: string | null; segments: PlaylistSegment[]; renditions: string[] };
 export type RestoreSegment = { url: string; start: number; duration: number };
-export type RestoreRange = { start: number; end: number; source: 'cdn'; initUrl: string; segments: RestoreSegment[] };
+// timeBase — метка времени, которую плеер Twitch считает нулём записи; null, если её не удалось узнать.
+export type RestoreRange = {
+  start: number;
+  end: number;
+  playFrom: number;
+  leadIn: boolean;
+  timeBase: number | null;
+  source: 'cdn';
+  initUrl: string;
+  segments: RestoreSegment[];
+};
 
 const VOD_PATH_RE = /^\/videos\/(\d+)\/?$/;
 const MUTED_RE = /-muted\.(\w+)$/;
@@ -50,6 +60,17 @@ export function pickAudioOnlyUrl(masterText: string): string | null {
   return url && !url.startsWith('#') ? url : null;
 }
 
+export function pickRenditions(masterText: string): string[] {
+  const all = lines(masterText);
+  const names = all.flatMap((line, index) => {
+    if (!line.startsWith('#EXT-X-STREAM-INF')) return [];
+    const url = all[index + 1];
+    const parts = url && !url.startsWith('#') ? url.split('?')[0].split('/') : [];
+    return parts.length >= 2 && parts[parts.length - 2] ? [parts[parts.length - 2]] : [];
+  });
+  return [...new Set(names)];
+}
+
 export function parseMediaPlaylist(text: string, playlistUrl: string): AudioPlaylist {
   const baseUrl = playlistUrl.slice(0, playlistUrl.lastIndexOf('/') + 1);
   let initUri: string | null = null;
@@ -66,7 +87,7 @@ export function parseMediaPlaylist(text: string, playlistUrl: string): AudioPlay
       start += duration;
     }
   }
-  return { baseUrl, initUri, segments };
+  return { baseUrl, initUri, segments, renditions: [] };
 }
 
 export function unmutedName(name: string): string | null {
@@ -77,18 +98,78 @@ export function buildCdnRanges(playlist: AudioPlaylist, mute: MuteRange[]): Rest
   if (!playlist.initUri) return [];
   const initUrl = playlist.baseUrl + playlist.initUri;
   const ranges: RestoreRange[] = [];
+  const toRestore = (segment: PlaylistSegment): RestoreSegment => ({
+    url: playlist.baseUrl + (unmutedName(segment.name) ?? segment.name),
+    start: segment.start,
+    duration: segment.duration,
+  });
   for (const { offset, duration } of mute) {
     const end = offset + duration;
-    const segments = playlist.segments
-      .filter((segment) => segment.muted && segment.start < end && segment.start + segment.duration > offset)
-      .map((segment) => ({
-        url: playlist.baseUrl + unmutedName(segment.name),
-        start: segment.start,
-        duration: segment.duration,
-      }));
-    if (!segments.length) continue;
+    const first = playlist.segments.findIndex(
+      (segment) => segment.muted && segment.start < end && segment.start + segment.duration > offset,
+    );
+    if (first < 0) continue;
+    const muted = playlist.segments
+      .slice(first)
+      .filter((segment) => segment.muted && segment.start < end && segment.start + segment.duration > offset);
+    // Предыдущий сегмент играется без звука, пока прогревается аудиоконвейер браузера: холодный play() молчит ~0,3 с.
+    const lead = first > 0 ? [playlist.segments[first - 1]] : [];
+    const segments = [...lead, ...muted].map(toRestore);
     const last = segments[segments.length - 1];
-    ranges.push({ start: segments[0].start, end: last.start + last.duration, source: 'cdn', initUrl, segments });
+    ranges.push({
+      start: muted[0].start,
+      end: last.start + last.duration,
+      playFrom: segments[0].start,
+      leadIn: lead.length > 0,
+      timeBase: null,
+      source: 'cdn',
+      initUrl,
+      segments,
+    });
   }
   return ranges;
+}
+
+type Box = { start: number; end: number };
+
+function findBox(bytes: Uint8Array, path: string[], from = 0, to = bytes.length): Box | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = from;
+  while (offset + 8 <= to) {
+    let size = view.getUint32(offset);
+    let header = 8;
+    if (size === 1) {
+      if (offset + 16 > to) return null;
+      size = Number(view.getBigUint64(offset + 8));
+      header = 16;
+    } else if (size === 0) {
+      size = to - offset;
+    }
+    if (size < header) return null;
+    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    // Скачиваем только начало сегмента, поэтому mdat и сам moof могут быть обрезаны.
+    const end = Math.min(offset + size, to);
+    if (type === path[0]) {
+      return path.length === 1 ? { start: offset + header, end } : findBox(bytes, path.slice(1), offset + header, end);
+    }
+    offset += size;
+  }
+  return null;
+}
+
+export function parseTimescale(init: Uint8Array): number | null {
+  const box = findBox(init, ['moov', 'trak', 'mdia', 'mdhd']);
+  if (!box) return null;
+  const view = new DataView(init.buffer, init.byteOffset, init.byteLength);
+  const offset = box.start + (init[box.start] === 1 ? 20 : 12);
+  return offset + 4 <= box.end ? view.getUint32(offset) || null : null;
+}
+
+export function parseDecodeTime(segment: Uint8Array): number | null {
+  const box = findBox(segment, ['moof', 'traf', 'tfdt']);
+  if (!box) return null;
+  const view = new DataView(segment.buffer, segment.byteOffset, segment.byteLength);
+  const offset = box.start + 4;
+  if (segment[box.start] === 1) return offset + 8 <= box.end ? Number(view.getBigUint64(offset)) : null;
+  return offset + 4 <= box.end ? view.getUint32(offset) : null;
 }

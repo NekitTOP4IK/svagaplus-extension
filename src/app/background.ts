@@ -36,6 +36,7 @@ import { checkForUpdate, startUpdateChecks } from '../features/update-notice/bac
 import { handleDevtoolsMessage, withRatingOverride, type BackgroundDevDeps } from '../devtools/seam';
 import { startBannerChecks } from '../features/banners/background';
 import { ChannelSnapshotStore, type SnapshotEvent, type SnapshotStorage } from '../features/tribute-badges/snapshot-store';
+import { handleVodUnmuteMessage, startVodUnmuteBackground } from '../features/vod-unmute/background';
 
 type ViewerAccountResponse = {
   ok: true;
@@ -975,6 +976,9 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
   if (sender.id && sender.id !== browser.runtime.id) return undefined;
   if (!message || typeof message !== 'object' || typeof (message as { type?: unknown }).type !== 'string') return undefined;
 
+  const vodUnmute = handleVodUnmuteMessage((message as { type: string }).type, message, sender);
+  if (vodUnmute) return vodUnmute;
+
   switch ((message as { type: string }).type) {
     case 'viewer:startConnect':
       return openConnect();
@@ -1179,6 +1183,7 @@ browser.runtime.onInstalled.addListener(() => {
 
 startUpdateChecks();
 startBannerChecks();
+startVodUnmuteBackground();
 
 browser.runtime.onStartup.addListener(() => {
   void validateStoredAccount();

@@ -1,11 +1,16 @@
 import { info, warn } from './log';
 import { buildCdnRanges, type AudioPlaylist, type MuteInfo, type RestoreRange } from './model';
+import { mutedNoticeText, type renderMutedNotice } from './notice';
 import type { RangePlayer } from './player';
+import { parseCdnLocation, rangeMayBeBuffered, restoredNumber, segmentCheckUrls, type RedirectRequest } from './redirect';
 import type { renderSeekbarRanges } from './seekbar';
-import { decideSync, INITIAL_SYNC_STATE, type SyncState } from './sync';
+import { AUDIBLE_EARLY_SEC, decideSync, INITIAL_SYNC_STATE, type SyncState } from './sync';
 
 export const PRELOAD_SEC = 20;
 export const TICK_MS = 250;
+const MAX_START_SHIFT_SEC = 1;
+// Ни mute, ни ровно 0: при выходе из тишины Chrome заново открывает вывод звука и перескакивает вперёд на ~40 мс.
+const WARMUP_VOLUME = 0.0001;
 
 const HAVE_FUTURE_DATA = 3;
 const VIDEO_EVENTS = ['pause', 'play', 'playing', 'seeking', 'seeked', 'ratechange', 'waiting', 'volumechange'];
@@ -13,12 +18,18 @@ const VIDEO_EVENTS = ['pause', 'play', 'playing', 'seeking', 'seeked', 'ratechan
 export type SessionDeps = {
   fetchMuteInfo: (vodId: string) => Promise<MuteInfo | null>;
   fetchAudioPlaylist: (vodId: string) => Promise<AudioPlaylist | null>;
-  isReachable: (url: string) => Promise<boolean>;
+  probeSegment: (initUrl: string, url: string) => Promise<{ time: number | null } | null>;
+  segmentsExist: (urls: string[]) => Promise<boolean>;
+  installRedirect: (request: RedirectRequest) => Promise<boolean>;
+  clearRedirect: () => void;
   createPlayer: () => RangePlayer;
   renderSeekbar: typeof renderSeekbarRanges;
+  renderNotice: typeof renderMutedNotice;
   findVideo: () => HTMLVideoElement | null;
   setInterval: (handler: () => void, ms: number) => unknown;
   clearInterval: (id: unknown) => void;
+  setTimeout: (handler: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
   now: () => number;
   document: Document;
   currentVodId: () => string | null;
@@ -29,14 +40,39 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
   let timer: unknown = null;
   let player: RangePlayer | null = null;
   let overlay: ReturnType<typeof renderSeekbarRanges> | null = null;
+  let notice: ReturnType<typeof renderMutedNotice> | null = null;
+  let mutedTotal = 0;
+  let boundaryTimer: unknown = null;
   let boundVideo: HTMLVideoElement | null = null;
   let ranges: RestoreRange[] = [];
+  let shown: RestoreRange[] = [];
+  let redirectRequested = false;
   let sync: SyncState = INITIAL_SYNC_STATE;
 
   const usable = (index: number): boolean => !sync.disabled.includes(index);
 
   function refreshSeekbar(): void {
-    overlay?.update(ranges.filter((_, index) => usable(index)).map(({ start, end, source }) => ({ start, end, source })));
+    const left = shown.filter((range) => !ranges.includes(range) || usable(ranges.indexOf(range)));
+    overlay?.update(left.map(({ start, end, source }) => ({ start, end, source })));
+    if (left.length) notice?.update(mutedNoticeText(left.length, mutedTotal));
+    else {
+      notice?.dispose();
+      notice = null;
+    }
+  }
+
+  function cancelBoundary(): void {
+    if (boundaryTimer !== null) deps.clearTimeout(boundaryTimer);
+    boundaryTimer = null;
+  }
+
+  // Шаг тика 250 мс: без отдельного таймера звук включался бы с опозданием до четверти секунды.
+  function scheduleBoundary(delayMs: number): void {
+    cancelBoundary();
+    boundaryTimer = deps.setTimeout(() => {
+      boundaryTimer = null;
+      tick();
+    }, Math.max(0, Math.round(delayMs)));
   }
 
   function drop(range: RestoreRange): void {
@@ -75,7 +111,7 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
 
     const target = targetRange(time);
     if (target) {
-      void current.load(target, Math.max(time, target.start)).then((ok) => {
+      void current.load(target, Math.max(time, target.playFrom)).then((ok) => {
         if (ok === false && !disposed) drop(target);
       });
     }
@@ -98,13 +134,16 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
     sync = state;
     if (sync.disabled.length !== before) refreshSeekbar();
 
-    element.volume = action.volume;
-    element.muted = action.muted;
-    const active = action.activeRange === null ? null : ranges[action.activeRange];
-    if (!active || current.loaded !== active) {
+    element.muted = false;
+    element.volume = action.audible && !action.muted ? Math.max(action.volume, WARMUP_VOLUME) : WARMUP_VOLUME;
+    const index = action.activeRange;
+    if (index === null || current.loaded !== ranges[index]) {
+      cancelBoundary();
       if (!element.paused) element.pause();
       return;
     }
+    const untilStartMs = ((ranges[index].start - AUDIBLE_EARLY_SEC - time) / action.playbackRate) * 1000;
+    if (!action.audible && action.play && untilStartMs <= TICK_MS) scheduleBoundary(untilStartMs);
     element.playbackRate = action.playbackRate;
     if (action.seekTo !== null) element.currentTime = action.seekTo;
     if (action.play && element.paused) {
@@ -130,14 +169,61 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
       return;
     }
     const candidates = buildCdnRanges(playlist, mute.ranges);
-    const reachable = await Promise.all(candidates.map((range) => deps.isReachable(range.segments[0].url)));
+    const firstRestored = (range: RestoreRange): string => range.segments[range.leadIn ? 1 : 0].url;
+    const [base, ...probes] = await Promise.all([
+      deps.probeSegment(candidates[0]?.initUrl ?? '', playlist.baseUrl + playlist.segments[0].name),
+      ...candidates.map((range) => deps.probeSegment(range.initUrl, firstRestored(range))),
+    ]);
     if (disposed) return;
-    ranges = candidates.filter((_, index) => reachable[index]);
-    info('restorable ranges', ranges.length, 'of', candidates.length);
+    const timeBase = base?.time ?? null;
+    if (timeBase === null) warn('no time base, using playlist times', vodId);
+    // Плеер Twitch ставит звук по меткам времени сегментов, а они отстают от позиций в плейлисте на десятки мс.
+    ranges = candidates.flatMap((range, index) => {
+      const probe = probes[index];
+      if (!probe) return [];
+      const start = timeBase !== null && probe.time !== null ? probe.time - timeBase : null;
+      return start !== null && Math.abs(start - range.start) < MAX_START_SHIFT_SEC ? [{ ...range, start, timeBase }] : [range];
+    });
+    const redirected = await redirectRanges(playlist, ranges);
+    if (disposed) return;
+    shown = ranges;
+    ranges = ranges.filter((range) => !redirected.includes(range));
+    info('restorable ranges', shown.length, 'of', candidates.length, 'redirected', redirected.length);
+    if (!shown.length) return;
+    overlay = deps.renderSeekbar(deps.document, mute.lengthSeconds, shown.map(({ start, end, source }) => ({ start, end, source })));
+    mutedTotal = mute.ranges.length;
+    notice = deps.renderNotice(deps.document, mutedNoticeText(shown.length, mutedTotal));
     if (!ranges.length) return;
-    overlay = deps.renderSeekbar(deps.document, mute.lengthSeconds, ranges.map(({ start, end, source }) => ({ start, end, source })));
     player = deps.createPlayer();
     timer = deps.setInterval(tick, TICK_MS);
+  }
+
+  // Плеер Twitch сам качает -unmuted вместо -muted и декодирует звук одним потоком, поэтому стыка нет вовсе.
+  // Диапазоны, которые он мог скачать до установки правил, остаются на оверлее: иначе после перемотки
+  // часть сегментов пришла бы со звуком, и оверлей звучал бы поверх.
+  async function redirectRanges(playlist: AudioPlaylist, candidates: RestoreRange[]): Promise<RestoreRange[]> {
+    const location = parseCdnLocation(playlist.baseUrl);
+    if (!location || !candidates.length || !playlist.renditions.some((name) => name !== 'audio_only')) return [];
+    const verified = await Promise.all(
+      candidates.map((range) => deps.segmentsExist(segmentCheckUrls(range, location, playlist.renditions))),
+    );
+    if (disposed) return [];
+    const video = deps.findVideo();
+    const buffered = video?.buffered
+      ? Array.from({ length: video.buffered.length }, (_, i): [number, number] => [video.buffered.start(i), video.buffered.end(i)])
+      : [];
+    const chosen = candidates.filter(
+      (range, index) => verified[index] && !(video && rangeMayBeBuffered(range, buffered, video.currentTime)),
+    );
+    info('redirect candidates', chosen.length, 'of', candidates.length, 'checked', verified.filter(Boolean).length);
+    const numbers = chosen.flatMap((range) =>
+      range.segments.slice(range.leadIn ? 1 : 0).flatMap(({ url }) => restoredNumber(url) ?? []),
+    );
+    if (!numbers.length) return [];
+    redirectRequested = true;
+    const ok = await deps.installRedirect({ ...location, numbers });
+    if (!ok) warn('redirect not installed, using overlay', vodId);
+    return ok ? chosen : [];
   }
 
   const ready = prepare().catch((error: unknown) => warn('session failed', error));
@@ -148,11 +234,15 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
       if (disposed) return;
       disposed = true;
       if (timer !== null) deps.clearInterval(timer);
+      cancelBoundary();
+      if (redirectRequested) deps.clearRedirect();
       bind(null);
       player?.dispose();
       overlay?.dispose();
+      notice?.dispose();
       player = null;
       overlay = null;
+      notice = null;
     },
   };
 }

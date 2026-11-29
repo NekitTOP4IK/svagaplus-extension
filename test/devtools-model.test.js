@@ -79,6 +79,13 @@ test('describeOverrides lists only active ones', () => {
   );
 });
 
+test('overlay-only VOD unmute is kept only as true and shows on the strip', () => {
+  assert.equal(parseOverrides({ vodOverlayOnly: true }).vodOverlayOnly, true);
+  assert.equal(parseOverrides({ vodOverlayOnly: 'yes' }).vodOverlayOnly, false);
+  assert.equal(EMPTY_OVERRIDES.vodOverlayOnly, false);
+  assert.deepEqual(describeOverrides(overrides({ vodOverlayOnly: true })), ['анмут VOD: только оверлей']);
+});
+
 test('installTargetOf maps each override', () => {
   assert.deepEqual(installTargetOf('store'), { firefox: false, storeInstall: true });
   assert.deepEqual(installTargetOf('zip'), { firefox: false, storeInstall: false });

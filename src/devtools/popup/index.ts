@@ -4,6 +4,7 @@ import { cacheSection, snapshotLines } from './cache';
 import { ratingsSection } from './ratings';
 import { updatesSection } from './updates';
 import { webSection } from './web';
+import { vodSection } from './vod';
 
 export function startDevtoolsPopup(): void {
   const shell = mountDevtoolsShell();
@@ -17,4 +18,5 @@ export function startDevtoolsPopup(): void {
   shell.addSection(webSection(shell, snapshotLines));
   shell.addSection(cacheSection());
   shell.addSection(ratingsSection());
+  shell.addSection(vodSection());
 }

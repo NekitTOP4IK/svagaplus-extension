@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { decideSync, INITIAL_SYNC_STATE, MAX_DRIFT_SEC } = require('../dist-types/features/vod-unmute/sync.js');
+const { decideSync, INITIAL_SYNC_STATE, MAX_DRIFT_SEC, WARMUP_SEC } = require('../dist-types/features/vod-unmute/sync.js');
 
-const RANGES = [{ start: 120, end: 150 }];
+const RANGES = [{ start: 120, end: 150, playFrom: 120 }];
 const video = (patch) => ({ currentTime: 130, paused: false, waiting: false, playbackRate: 1, volume: 1, muted: false, ...patch });
 const audio = (patch) => ({ currentTime: 130, ready: true, ...patch });
 
@@ -108,9 +108,54 @@ test('leaving a range at its end pauses audio', () => {
 });
 
 test('a disabled range does not block the next one', () => {
-  const ranges = [{ start: 120, end: 150 }, { start: 300, end: 330 }];
+  const ranges = [{ start: 120, end: 150, playFrom: 120 }, { start: 300, end: 330, playFrom: 300 }];
   const state = { ...INITIAL_SYNC_STATE, disabled: [0] };
   const { action } = decideSync(video({ currentTime: 310 }), audio({ currentTime: 310 }), ranges, state, 0);
   assert.equal(action.activeRange, 1);
   assert.equal(action.play, true);
+});
+
+const LEAD = [{ start: 120, end: 150, playFrom: 110 }];
+
+test('audio warms up silently 2 s before a range with a lead-in', () => {
+  assert.equal(WARMUP_SEC, 2);
+  const { action } = run([[{ currentTime: 118.5 }, { currentTime: 0 }, 0]], LEAD);
+  assert.equal(action.activeRange, 0);
+  assert.equal(action.play, true);
+  assert.equal(action.seekTo, 118.5);
+  assert.equal(action.audible, false);
+});
+
+test('before the warm-up window the audio stays paused', () => {
+  const { action } = run([[{ currentTime: 117.5 }, { currentTime: 0 }, 0]], LEAD);
+  assert.equal(action.activeRange, null);
+  assert.equal(action.play, false);
+});
+
+test('without a lead-in there is no warm-up', () => {
+  const { action } = run([[{ currentTime: 119 }, { currentTime: 0 }, 0]]);
+  assert.equal(action.activeRange, null);
+});
+
+test('audio becomes audible at the range start', () => {
+  assert.equal(run([[{ currentTime: 119.999 }, { currentTime: 119.999 }, 0]], LEAD).action.audible, true);
+  assert.equal(run([[{ currentTime: 119.995 }, { currentTime: 119.995 }, 0]], LEAD).action.audible, false);
+  assert.equal(run([[{ currentTime: 130 }, { currentTime: 130 }, 0]], LEAD).action.audible, true);
+  assert.equal(run([[{ currentTime: 50 }, { currentTime: 0 }, 0]], LEAD).action.audible, false);
+});
+
+test('during warm-up a small drift is eased out with the playback rate', () => {
+  const behind = run([[{ currentTime: 118.5 }, { currentTime: 118.44 }, 0]], LEAD).action;
+  assert.equal(behind.seekTo, null);
+  assert.equal(behind.playbackRate, 1.05);
+  const ahead = run([[{ currentTime: 118.5, playbackRate: 2 }, { currentTime: 118.51 }, 0]], LEAD).action;
+  assert.ok(Math.abs(ahead.playbackRate - 1.96) < 1e-9);
+  const aligned = run([[{ currentTime: 118.5 }, { currentTime: 118.497 }, 0]], LEAD).action;
+  assert.equal(aligned.playbackRate, 1);
+});
+
+test('an audible range never changes the rate for small drift', () => {
+  const { action } = run([[{ currentTime: 130 }, { currentTime: 129.94 }, 0]], LEAD);
+  assert.equal(action.playbackRate, 1);
+  assert.equal(action.seekTo, null);
 });

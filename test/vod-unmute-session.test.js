@@ -29,13 +29,18 @@ function fakeVideo(patch = {}) {
   };
 }
 
-function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, loadResult = true, video = fakeVideo(), vodId = () => '42' } = {}) {
-  const calls = { players: [], seekbars: [], intervals: [], cleared: 0, loads: [] };
+function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, timeBase = 62, loadResult = true, video = fakeVideo(), vodId = () => '42', exists = () => true, redirectOk = true } = {}) {
+  const calls = { players: [], seekbars: [], notices: [], intervals: [], timeouts: [], cleared: 0, clearedTimeouts: 0, loads: [], decodeTimes: [], checks: [], redirects: [], redirectClears: 0 };
   let resolveMute;
   const deps = {
     fetchMuteInfo: () => new Promise((resolve) => { resolveMute = resolve; }),
     fetchAudioPlaylist: async () => (playlistValue === undefined ? playlist(mute) : playlistValue),
-    isReachable: async (url) => reachable(url),
+    probeSegment: async (initUrl, url) => {
+      calls.decodeTimes.push({ initUrl, url });
+      if (url.endsWith('/0.mp4')) return { time: timeBase };
+      if (!reachable(url)) return null;
+      return { time: timeBase === null ? null : 62 + Number(url.match(/\/(\d+)[^/]*$/)[1]) * 10 + 0.02 };
+    },
     createPlayer: () => {
       const element = {
         currentTime: 0,
@@ -68,7 +73,23 @@ function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, loa
       calls.seekbars.push(overlay);
       return overlay;
     },
+    renderNotice: (_doc, text) => {
+      const notice = { text, disposed: false, update(next) { notice.text = next; }, dispose() { notice.disposed = true; } };
+      calls.notices.push(notice);
+      return notice;
+    },
+    segmentsExist: async (urls) => {
+      calls.checks.push(urls);
+      return urls.every(exists);
+    },
+    installRedirect: async (request) => {
+      calls.redirects.push(request);
+      return redirectOk;
+    },
+    clearRedirect: () => { calls.redirectClears++; },
     findVideo: () => video,
+    setTimeout: (fn, ms) => { calls.timeouts.push({ fn, ms }); return calls.timeouts.length; },
+    clearTimeout: () => { calls.clearedTimeouts++; },
     setInterval: (fn, ms) => { calls.intervals.push({ fn, ms }); return calls.intervals.length; },
     clearInterval: () => { calls.cleared++; },
     now: () => 0,
@@ -111,7 +132,7 @@ test('unreachable first segment drops that range only', async () => {
   const s = setup({ mute: [[120, 150], [300, 330]], reachable: (url) => !url.endsWith('/30-unmuted.mp4') });
   s.answer(muteInfo([[120, 150], [300, 330]]));
   await s.session.ready;
-  assert.deepEqual(s.calls.seekbars[0].ranges.map((r) => [r.start, r.end]), [[120, 150]]);
+  assert.deepEqual(s.calls.seekbars[0].ranges.map((r) => [Math.round(r.start), r.end]), [[120, 150]]);
   assert.equal(s.calls.seekbars[0].length, 600);
   assert.equal(s.calls.intervals[0].ms, TICK_MS);
 });
@@ -126,8 +147,8 @@ test('preloads the next range 20 s ahead', async () => {
   s.video.currentTime = 105;
   s.tick();
   assert.equal(s.calls.loads.length, 1);
-  assert.equal(s.calls.loads[0].range.start, 120);
-  assert.equal(s.calls.loads[0].fromTime, 120);
+  assert.equal(s.calls.loads[0].range.playFrom, 110);
+  assert.equal(s.calls.loads[0].fromTime, 110);
 });
 
 test('failed load removes the range from the seekbar', async () => {
@@ -149,7 +170,7 @@ test('superseded load (null) keeps the range', async () => {
 });
 
 test('inside a loaded range the tick applies decideSync to the audio element', async () => {
-  const s = setup({ video: fakeVideo({ currentTime: 130, volume: 0.4, muted: true, playbackRate: 1.5 }) });
+  const s = setup({ video: fakeVideo({ currentTime: 130, volume: 0.4, playbackRate: 1.5 }) });
   s.answer(muteInfo([[120, 150]]));
   await s.session.ready;
   s.tick();
@@ -160,8 +181,23 @@ test('inside a loaded range the tick applies decideSync to the audio element', a
   assert.equal(element.currentTime, 130);
   assert.equal(element.played, 1);
   assert.equal(element.volume, 0.4);
-  assert.equal(element.muted, true);
   assert.equal(element.playbackRate, 1.5);
+});
+
+test('a muted or silent video leaves the audio element on a tiny volume, never muted or zero', async () => {
+  const s = setup({ video: fakeVideo({ currentTime: 130, volume: 0.4, muted: true }) });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  s.tick();
+  await flush();
+  const element = s.calls.players[0].element;
+  s.tick();
+  assert.equal(element.muted, false);
+  assert.equal(element.volume, 0.0001);
+  s.video.muted = false;
+  s.video.volume = 0;
+  s.tick();
+  assert.equal(element.volume, 0.0001);
 });
 
 test('video events run a tick right away', async () => {
@@ -239,4 +275,125 @@ test('ticks stay silent once the page shows another VOD', async () => {
   s.tick();
   assert.equal(element.paused, true);
   assert.equal(s.calls.loads.length, loadsBefore);
+});
+
+test('the audio plays silently before the range and a timer unmutes it on the boundary', async () => {
+  const s = setup({ video: fakeVideo({ currentTime: 119, volume: 0.7 }) });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  s.tick();
+  await flush();
+  const element = s.calls.players[0].element;
+  s.video.currentTime = 119.85;
+  element.currentTime = 119.85;
+  s.tick();
+  assert.equal(element.paused, false);
+  assert.equal(element.volume, 0.0001);
+  assert.equal(s.calls.timeouts.length, 1);
+  assert.equal(s.calls.timeouts[0].ms, 168);
+  s.video.currentTime = 120.03;
+  element.currentTime = 120.03;
+  s.calls.timeouts[0].fn();
+  assert.equal(element.volume, 0.7);
+});
+
+test('the notice tells how many ranges come back and follows drops', async () => {
+  const s = setup({ mute: [[120, 150], [300, 330]], loadResult: false, video: fakeVideo({ currentTime: 125 }) });
+  s.answer(muteInfo([[120, 150], [300, 330], [500, 530]]));
+  await s.session.ready;
+  assert.equal(s.calls.notices[0].text, 'вернёт звук в 2 из 3 заглушённых фрагментов. Они отмечены зелёным на полосе перемотки.');
+  s.tick();
+  await flush();
+  assert.equal(s.calls.notices[0].text, 'вернёт звук в 1 из 3 заглушённых фрагментов. Они отмечены зелёным на полосе перемотки.');
+  s.session.dispose();
+  assert.equal(s.calls.notices[0].disposed, true);
+});
+
+test('the notice drops the count when every range comes back', async () => {
+  const s = setup();
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  assert.equal(s.calls.notices[0].text, 'вернёт звук в заглушённых фрагментах. Они отмечены зелёным на полосе перемотки.');
+});
+
+test('ranges take real start times from the segments and the VOD time base', async () => {
+  const s = setup();
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  assert.deepEqual(s.calls.decodeTimes.map((c) => c.url), ['https://cdn.test/a/0.mp4', 'https://cdn.test/a/12-unmuted.mp4']);
+  assert.equal(s.calls.decodeTimes[0].initUrl, 'https://cdn.test/a/init-0.mp4');
+  s.video.currentTime = 125;
+  s.tick();
+  const range = s.calls.loads[0].range;
+  assert.equal(range.timeBase, 62);
+  assert.ok(Math.abs(range.start - 120.02) < 1e-9);
+});
+
+test('without a time base the ranges keep playlist times', async () => {
+  const s = setup({ timeBase: null });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  s.video.currentTime = 125;
+  s.tick();
+  const range = s.calls.loads[0].range;
+  assert.equal(range.timeBase, null);
+  assert.equal(range.start, 120);
+});
+
+
+const cdnPlaylist = (ranges) => ({ ...playlist(ranges), baseUrl: 'https://cdn.test/vod_1/audio_only/', renditions: ['chunked', 'audio_only'] });
+const buffered = (spans) => ({ length: spans.length, start: (i) => spans[i][0], end: (i) => spans[i][1] });
+
+test('checked ranges are redirected and need no overlay player', async () => {
+  const s = setup({ playlistValue: cdnPlaylist([[120, 150]]) });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  assert.deepEqual(s.calls.redirects, [{ host: 'cdn.test', vodPath: 'vod_1', numbers: ['12', '13', '14'] }]);
+  assert.ok(s.calls.checks[0].includes('https://cdn.test/vod_1/chunked/14-unmuted.mp4'));
+  assert.equal(s.calls.players.length, 0);
+  assert.equal(s.calls.intervals.length, 0);
+  assert.equal(s.calls.seekbars[0].ranges.length, 1);
+  assert.equal(s.calls.notices.length, 1);
+  s.session.dispose();
+  assert.equal(s.calls.redirectClears, 1);
+});
+
+test('a range the player may already have buffered stays on the overlay', async () => {
+  const video = fakeVideo({ currentTime: 100, buffered: buffered([[100, 115]]) });
+  const s = setup({ playlistValue: cdnPlaylist([[120, 150], [300, 330]]), video });
+  s.answer(muteInfo([[120, 150], [300, 330]]));
+  await s.session.ready;
+  assert.deepEqual(s.calls.redirects[0].numbers, ['30', '31', '32']);
+  assert.equal(s.calls.players.length, 1);
+  assert.equal(s.calls.seekbars[0].ranges.length, 2);
+  s.video.currentTime = 110;
+  s.tick();
+  assert.equal(Math.round(s.calls.loads[0].range.start), 120);
+});
+
+test('a missing segment in any rendition keeps the range on the overlay', async () => {
+  const s = setup({ playlistValue: cdnPlaylist([[120, 150]]), exists: (url) => !url.includes('/chunked/') });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  assert.equal(s.calls.redirects.length, 0);
+  assert.equal(s.calls.players.length, 1);
+  s.session.dispose();
+  assert.equal(s.calls.redirectClears, 0);
+});
+
+test('when the redirect cannot be installed every range uses the overlay', async () => {
+  const s = setup({ playlistValue: cdnPlaylist([[120, 150]]), redirectOk: false });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  assert.equal(s.calls.redirects.length, 1);
+  assert.equal(s.calls.players.length, 1);
+  assert.equal(s.calls.seekbars[0].ranges.length, 1);
+});
+
+test('a playlist without video renditions is never redirected', async () => {
+  const s = setup({ playlistValue: { ...cdnPlaylist([[120, 150]]), renditions: ['audio_only'] } });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  assert.equal(s.calls.checks.length, 0);
+  assert.equal(s.calls.players.length, 1);
 });
