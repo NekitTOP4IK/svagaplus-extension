@@ -81,3 +81,10 @@ test('rangeMayBeBuffered covers buffered spans, the play position and one segmen
   assert.equal(rangeMayBeBuffered(range, [[1110, 1130]], 1110), false);
   assert.equal(rangeMayBeBuffered(range, [[1090, 1095]], 1090), true);
 });
+
+test('rangeMayBeBuffered covers what the player fetches right after it starts at a position', () => {
+  const range = { start: 1080, end: 1100 };
+  assert.equal(rangeMayBeBuffered(range, [[1035, 1041]], 1035), true);
+  assert.equal(rangeMayBeBuffered(range, [], 1035), true);
+  assert.equal(rangeMayBeBuffered(range, [], 1025), false);
+});

@@ -17,6 +17,8 @@ function playlist(ranges) {
 function fakeVideo(patch = {}) {
   return {
     currentTime: 0,
+    duration: 600,
+    seeking: false,
     paused: false,
     readyState: 4,
     playbackRate: 1,
@@ -29,7 +31,7 @@ function fakeVideo(patch = {}) {
   };
 }
 
-function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, timeBase = 62, loadResult = true, video = fakeVideo(), vodId = () => '42', exists = () => true, redirectOk = true } = {}) {
+function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, timeBase = 62, loadResult = true, video = fakeVideo(), vodId = () => '42', exists = () => true, redirectOk = true, now = () => 0 } = {}) {
   const calls = { players: [], seekbars: [], notices: [], intervals: [], timeouts: [], cleared: 0, clearedTimeouts: 0, loads: [], decodeTimes: [], checks: [], redirects: [], redirectClears: 0 };
   let resolveMute;
   const deps = {
@@ -92,7 +94,7 @@ function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, tim
     clearTimeout: () => { calls.clearedTimeouts++; },
     setInterval: (fn, ms) => { calls.intervals.push({ fn, ms }); return calls.intervals.length; },
     clearInterval: () => { calls.cleared++; },
-    now: () => 0,
+    now,
     document: {},
     currentVodId: vodId,
   };
@@ -369,6 +371,37 @@ test('a range the player may already have buffered stays on the overlay', async 
   s.video.currentTime = 110;
   s.tick();
   assert.equal(Math.round(s.calls.loads[0].range.start), 120);
+});
+
+test('after an SPA switch the buffer is read only once the player shows this VOD', async () => {
+  const video = fakeVideo({ duration: 20420, currentTime: 13857, buffered: buffered([[13828, 13890]]) });
+  const s = setup({ playlistValue: cdnPlaylist([[120, 150], [300, 330]]), video });
+  s.answer(muteInfo([[120, 150], [300, 330]]));
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(s.calls.redirects.length, 0);
+  Object.assign(video, { duration: NaN, currentTime: 0, readyState: 0, buffered: buffered([]) });
+  s.calls.timeouts.at(-1).fn();
+  await flush();
+  assert.equal(s.calls.redirects.length, 0);
+  Object.assign(video, { duration: 600, currentTime: 125, readyState: 4, buffered: buffered([[120, 131]]) });
+  s.calls.timeouts.at(-1).fn();
+  await s.session.ready;
+  assert.deepEqual(s.calls.redirects[0].numbers, ['30', '31', '32']);
+  assert.equal(s.calls.players.length, 1);
+});
+
+test('a player that never shows this VOD leaves every range on the overlay', async () => {
+  let clock = 0;
+  const video = fakeVideo({ duration: 20420 });
+  const s = setup({ playlistValue: cdnPlaylist([[120, 150]]), video, now: () => clock });
+  s.answer(muteInfo([[120, 150]]));
+  for (let i = 0; i < 10; i++) await flush();
+  clock = 60_000;
+  s.calls.timeouts.at(-1).fn();
+  await s.session.ready;
+  assert.equal(s.calls.redirects.length, 0);
+  assert.equal(s.calls.players.length, 1);
+  assert.equal(s.calls.seekbars[0].ranges.length, 1);
 });
 
 test('a missing segment in any rendition keeps the range on the overlay', async () => {

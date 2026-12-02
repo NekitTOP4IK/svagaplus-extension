@@ -15,6 +15,8 @@ const PATH_TOKEN_LENGTH = 20;
 const MAX_NUMBERS = 5000;
 // Плеер мог уже запросить сегмент сразу за буфером: сегменты Twitch длятся 10 с.
 const LOOKAHEAD_SEC = 12;
+// Встав на позицию, плеер Twitch за секунду набирает ~40 с вперёд, и буфер в снимке отстаёт от запросов.
+const START_AHEAD_SEC = 50;
 
 const HOST_RE = /^[a-z0-9.-]+$/i;
 const VOD_PATH_RE = /^[\w-]+$/;
@@ -97,6 +99,9 @@ export function rangeMayBeBuffered(
   buffered: Array<[number, number]>,
   currentTime: number,
 ): boolean {
-  const spans: Array<[number, number]> = [...buffered, [currentTime, currentTime]];
-  return spans.some(([start, end]) => range.start < end + LOOKAHEAD_SEC && range.end > start);
+  const spans: Array<[number, number]> = [
+    ...buffered.map(([start, end]): [number, number] => [start, end + LOOKAHEAD_SEC]),
+    [currentTime, currentTime + START_AHEAD_SEC],
+  ];
+  return spans.some(([start, end]) => range.start < end && range.end > start);
 }

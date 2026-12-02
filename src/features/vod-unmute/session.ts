@@ -12,6 +12,10 @@ const MAX_START_SHIFT_SEC = 1;
 // Ни mute, ни ровно 0: при выходе из тишины Chrome заново открывает вывод звука и перескакивает вперёд на ~40 мс.
 const WARMUP_VOLUME = 0.0001;
 
+const SETTLE_TIMEOUT_MS = 15_000;
+const LENGTH_TOLERANCE_SEC = 2;
+
+const HAVE_CURRENT_DATA = 2;
 const HAVE_FUTURE_DATA = 3;
 const VIDEO_EVENTS = ['pause', 'play', 'playing', 'seeking', 'seeked', 'ratechange', 'waiting', 'volumechange'];
 
@@ -184,7 +188,7 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
       const start = timeBase !== null && probe.time !== null ? probe.time - timeBase : null;
       return start !== null && Math.abs(start - range.start) < MAX_START_SHIFT_SEC ? [{ ...range, start, timeBase }] : [range];
     });
-    const redirected = await redirectRanges(playlist, ranges);
+    const redirected = await redirectRanges(playlist, ranges, mute.lengthSeconds);
     if (disposed) return;
     shown = ranges;
     ranges = ranges.filter((range) => !redirected.includes(range));
@@ -198,16 +202,45 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
     timer = deps.setInterval(tick, TICK_MS);
   }
 
+  // После SPA-перехода Twitch переиспользует <video>: около полсекунды там ещё прошлая запись, потом плеер
+  // без позиции. Снимок буфера в это время не говорит, какие сегменты плеер уже скачал, например у места,
+  // с которого Twitch продолжает просмотр.
+  function playerSettled(lengthSeconds: number): Promise<boolean> {
+    const startedAt = deps.now();
+    return new Promise((resolve) => {
+      const check = (): void => {
+        if (disposed) return resolve(false);
+        const video = deps.findVideo();
+        if (
+          !video ||
+          (Math.abs(video.duration - lengthSeconds) <= LENGTH_TOLERANCE_SEC &&
+            video.readyState >= HAVE_CURRENT_DATA &&
+            !video.seeking)
+        ) {
+          return resolve(true);
+        }
+        if (deps.now() - startedAt >= SETTLE_TIMEOUT_MS) return resolve(false);
+        deps.setTimeout(check, TICK_MS);
+      };
+      check();
+    });
+  }
+
   // Плеер Twitch сам качает -unmuted вместо -muted и декодирует звук одним потоком, поэтому стыка нет вовсе.
   // Диапазоны, которые он мог скачать до установки правил, остаются на оверлее: иначе после перемотки
   // часть сегментов пришла бы со звуком, и оверлей звучал бы поверх.
-  async function redirectRanges(playlist: AudioPlaylist, candidates: RestoreRange[]): Promise<RestoreRange[]> {
+  async function redirectRanges(playlist: AudioPlaylist, candidates: RestoreRange[], lengthSeconds: number): Promise<RestoreRange[]> {
     const location = parseCdnLocation(playlist.baseUrl);
     if (!location || !candidates.length || !playlist.renditions.some((name) => name !== 'audio_only')) return [];
-    const verified = await Promise.all(
-      candidates.map((range) => deps.segmentsExist(segmentCheckUrls(range, location, playlist.renditions))),
-    );
+    const [verified, settled] = await Promise.all([
+      Promise.all(candidates.map((range) => deps.segmentsExist(segmentCheckUrls(range, location, playlist.renditions)))),
+      playerSettled(lengthSeconds),
+    ]);
     if (disposed) return [];
+    if (!settled) {
+      warn('player never showed this VOD, using overlay', vodId);
+      return [];
+    }
     const video = deps.findVideo();
     const buffered = video?.buffered
       ? Array.from({ length: video.buffered.length }, (_, i): [number, number] => [video.buffered.start(i), video.buffered.end(i)])
