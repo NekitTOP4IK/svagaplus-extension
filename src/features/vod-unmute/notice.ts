@@ -1,4 +1,4 @@
-const CONTENT_SELECTOR = '[data-test-selector="muted-segments-alert-overlay-presentation__wrapper"] .muted-segments-alert__content';
+export const CONTENT_SELECTOR = '[data-test-selector="muted-segments-alert-overlay-presentation__wrapper"] .muted-segments-alert__content';
 const NOTICE_CLASS = 'svp-muted-notice';
 const HIDDEN_CLASS = 'svp-muted-notice-hidden';
 const HOST_CLASS = 'svp-muted-notice-host';
@@ -65,7 +65,10 @@ export function renderMutedNotice(doc: Document, text: string): MutedNotice {
   };
 }
 
-export function mutedNoticeText(restored: number, total: number): string {
+export function mutedNoticeText(restored: number, total: number, fromServer: boolean): string {
   const where = restored >= total ? 'в заглушённых фрагментах' : `в ${restored} из ${total} заглушённых фрагментов`;
-  return `попробует вернуть звук ${where} (если конечно мы их найдём на серверах). Размученные сегменты помечены зелёным на таймлайне.`;
+  const marks = fromServer
+    ? 'Размученные сегменты помечены на таймлайне: зелёным — с серверов Twitch, голубым — с сервера Свага+.'
+    : 'Размученные сегменты помечены зелёным на таймлайне.';
+  return `попробует вернуть звук ${where} (если конечно мы их найдём на серверах). ${marks}`;
 }

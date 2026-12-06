@@ -2,6 +2,7 @@ import { info } from './log';
 import { parseVodIdFromUrl } from './model';
 import { createRangePlayer } from './player';
 import { renderMutedNotice } from './notice';
+import { renderServerOffer } from './offer';
 import { renderSeekbarRanges } from './seekbar';
 import { startVodSession, type SessionDeps } from './session';
 import { fetchAudioPlaylist, fetchMuteInfo, probeSegment, segmentsExist } from './twitch-api';
@@ -49,6 +50,11 @@ function defaultStartSession(vodId: string): Session {
     now: () => Date.now(),
     document,
     currentVodId: () => parseVodIdFromUrl(location.href),
+    serverAudio: { enabled: false, offered: true },
+    serverChannels: async () => null,
+    serverRecording: async () => null,
+    renderOffer: renderServerOffer,
+    answerOffer: () => undefined,
   };
   return startVodSession(vodId, deps);
 }

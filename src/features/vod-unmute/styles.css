@@ -29,3 +29,31 @@
 .svp-muted-notice__brand {
   color: rgb(74, 222, 128);
 }
+
+.svp-server-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+  padding-left: 0.9rem;
+}
+
+.svp-server-offer__button {
+  padding: 0.2rem 0.8rem;
+  border: 0;
+  border-radius: 0.4rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.svp-server-offer__button--enable {
+  background-color: rgb(96, 165, 250);
+  color: #0e0e10;
+}
+
+.svp-server-offer__button--dismiss {
+  background-color: rgba(255, 255, 255, 0.15);
+  color: inherit;
+}

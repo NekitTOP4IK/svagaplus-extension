@@ -1,14 +1,17 @@
 import { info, warn } from './log';
 import { buildCdnRanges, type AudioPlaylist, type MuteInfo, type RestoreRange } from './model';
 import { mutedNoticeText, type renderMutedNotice } from './notice';
+import type { renderServerOffer } from './offer';
 import type { RangePlayer } from './player';
 import { parseCdnLocation, rangeMayBeBuffered, restoredNumber, segmentCheckUrls, type RedirectRequest } from './redirect';
 import type { renderSeekbarRanges } from './seekbar';
+import { buildServerRanges, segmentNumber, withKey, type ServerAudio, type ServerChannel } from './server-source';
 import { AUDIBLE_EARLY_SEC, decideSync, INITIAL_SYNC_STATE, type SyncState } from './sync';
 
 export const PRELOAD_SEC = 20;
 export const TICK_MS = 250;
 const MAX_START_SHIFT_SEC = 1;
+const KEY_REFRESH_LEAD_SEC = 60;
 // Ни mute, ни ровно 0: при выходе из тишины Chrome заново открывает вывод звука и перескакивает вперёд на ~40 мс.
 const WARMUP_VOLUME = 0.0001;
 
@@ -37,7 +40,32 @@ export type SessionDeps = {
   now: () => number;
   document: Document;
   currentVodId: () => string | null;
+  serverAudio: { enabled: boolean; offered: boolean };
+  serverChannels: () => Promise<{ channels: ServerChannel[]; signedIn: boolean } | null>;
+  serverRecording: (vodId: string) => Promise<ServerAudio | null>;
+  renderOffer: typeof renderServerOffer;
+  answerOffer: (action: 'enable' | 'dismiss') => void;
 };
+
+const firstRestored = (range: RestoreRange): string => range.segments[range.leadIn ? 1 : 0].url;
+
+function numberOfUrl(url: string): number | null {
+  return segmentNumber(url.slice(url.lastIndexOf('/') + 1).split('?')[0]);
+}
+
+// Плеер Twitch ставит звук по меткам времени сегментов, а они отстают от позиций в плейлисте на десятки мс.
+function withProbedStarts(
+  candidates: RestoreRange[],
+  probes: ({ time: number | null } | null)[],
+  timeBase: number | null,
+): RestoreRange[] {
+  return candidates.flatMap((range, index) => {
+    const probe = probes[index];
+    if (!probe) return [];
+    const start = timeBase !== null && probe.time !== null ? probe.time - timeBase : null;
+    return start !== null && Math.abs(start - range.start) < MAX_START_SHIFT_SEC ? [{ ...range, start, timeBase }] : [range];
+  });
+}
 
 export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): void; ready: Promise<void> } {
   let disposed = false;
@@ -52,17 +80,24 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
   let shown: RestoreRange[] = [];
   let redirectRequested = false;
   let sync: SyncState = INITIAL_SYNC_STATE;
+  let serverRanges: RestoreRange[] = [];
+  let keyTimer: unknown = null;
+  let offer: { dispose(): void } | null = null;
 
   const usable = (index: number): boolean => !sync.disabled.includes(index);
 
   function refreshSeekbar(): void {
     const left = shown.filter((range) => !ranges.includes(range) || usable(ranges.indexOf(range)));
     overlay?.update(left.map(({ start, end, source }) => ({ start, end, source })));
-    if (left.length) notice?.update(mutedNoticeText(left.length, mutedTotal));
+    if (left.length) notice?.update(noticeText(left));
     else {
       notice?.dispose();
       notice = null;
     }
+  }
+
+  function noticeText(visible: RestoreRange[]): string {
+    return mutedNoticeText(visible.length, mutedTotal, visible.some((range) => range.source === 'server'));
   }
 
   function cancelBoundary(): void {
@@ -168,38 +203,94 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
     if (!mute.ranges.length) return;
     const playlist = await deps.fetchAudioPlaylist(vodId);
     if (disposed || !playlist) return;
-    if (!playlist.initUri) {
-      info('TS playlist, Twitch CDN has no originals', vodId);
-      return;
-    }
     const candidates = buildCdnRanges(playlist, mute.ranges);
-    const firstRestored = (range: RestoreRange): string => range.segments[range.leadIn ? 1 : 0].url;
     const [base, ...probes] = await Promise.all([
-      deps.probeSegment(candidates[0]?.initUrl ?? '', playlist.baseUrl + playlist.segments[0].name),
+      playlist.initUri ? deps.probeSegment(playlist.baseUrl + playlist.initUri, playlist.baseUrl + playlist.segments[0].name) : null,
       ...candidates.map((range) => deps.probeSegment(range.initUrl, firstRestored(range))),
     ]);
     if (disposed) return;
     const timeBase = base?.time ?? null;
-    if (timeBase === null) warn('no time base, using playlist times', vodId);
-    // Плеер Twitch ставит звук по меткам времени сегментов, а они отстают от позиций в плейлисте на десятки мс.
-    ranges = candidates.flatMap((range, index) => {
-      const probe = probes[index];
-      if (!probe) return [];
-      const start = timeBase !== null && probe.time !== null ? probe.time - timeBase : null;
-      return start !== null && Math.abs(start - range.start) < MAX_START_SHIFT_SEC ? [{ ...range, start, timeBase }] : [range];
-    });
-    const redirected = await redirectRanges(playlist, ranges, mute.lengthSeconds);
+    if (playlist.initUri && timeBase === null) warn('no time base, using playlist times', vodId);
+    if (!playlist.initUri) info('TS playlist, Twitch CDN has no originals', vodId);
+    const cdn = withProbedStarts(candidates, probes, timeBase);
+    const covered = new Set(cdn.flatMap((range) => range.segments.slice(range.leadIn ? 1 : 0).flatMap(({ url }) => numberOfUrl(url) ?? [])));
+    const [redirected, server] = await Promise.all([
+      redirectRanges(playlist, cdn, mute.lengthSeconds),
+      serverSource(mute, playlist, covered, timeBase),
+    ]);
     if (disposed) return;
-    shown = ranges;
-    ranges = ranges.filter((range) => !redirected.includes(range));
-    info('restorable ranges', shown.length, 'of', candidates.length, 'redirected', redirected.length);
+    shown = [...cdn, ...server].sort((a, b) => a.start - b.start);
+    ranges = shown.filter((range) => !redirected.includes(range));
+    info('restorable ranges', shown.length, 'cdn', cdn.length, 'of', candidates.length, 'redirected', redirected.length, 'server', server.length);
     if (!shown.length) return;
     overlay = deps.renderSeekbar(deps.document, mute.lengthSeconds, shown.map(({ start, end, source }) => ({ start, end, source })));
     mutedTotal = mute.ranges.length;
-    notice = deps.renderNotice(deps.document, mutedNoticeText(shown.length, mutedTotal));
+    notice = deps.renderNotice(deps.document, noticeText(shown));
     if (!ranges.length) return;
     player = deps.createPlayer();
     timer = deps.setInterval(tick, TICK_MS);
+  }
+
+  async function serverSource(mute: MuteInfo, playlist: AudioPlaylist, covered: ReadonlySet<number>, timeBase: number | null): Promise<RestoreRange[]> {
+    const { enabled, offered } = deps.serverAudio;
+    const login = mute.owner?.toLowerCase();
+    if (!login || (!enabled && offered)) return [];
+    const list = await deps.serverChannels();
+    if (disposed || !list) return [];
+    const channel = list.channels.find((item) => item.login.toLowerCase() === login);
+    if (!channel) return [];
+    if (!enabled) {
+      if (shouldOffer(channel, list.signedIn, playlist, covered)) showOffer();
+      return [];
+    }
+    const audio = await deps.serverRecording(vodId);
+    if (disposed || !audio) return [];
+    const serverBase = audio.timeBase ?? timeBase;
+    const candidates = buildServerRanges(playlist, audio, covered, serverBase);
+    const probes = await Promise.all(candidates.map((range) => deps.probeSegment(range.initUrl, firstRestored(range))));
+    if (disposed) return [];
+    const restored = withProbedStarts(candidates, probes, serverBase);
+    info('server ranges', restored.length, 'of', candidates.length);
+    serverRanges = restored;
+    if (restored.length) scheduleKeyRefresh(audio.expires);
+    return restored;
+  }
+
+  function shouldOffer(channel: ServerChannel, signedIn: boolean, playlist: AudioPlaylist, covered: ReadonlySet<number>): boolean {
+    if (!channel.readyVods.includes(vodId)) return false;
+    if (channel.mode !== 'everyone' && !signedIn) return false;
+    return playlist.segments.some((segment) => {
+      const number = segment.muted ? segmentNumber(segment.name) : null;
+      return number !== null && !covered.has(number);
+    });
+  }
+
+  function showOffer(): void {
+    const answer = (action: 'enable' | 'dismiss'): void => {
+      offer?.dispose();
+      offer = null;
+      deps.answerOffer(action);
+    };
+    offer = deps.renderOffer(deps.document, { onEnable: () => answer('enable'), onDismiss: () => answer('dismiss') });
+  }
+
+  function scheduleKeyRefresh(expires: number): void {
+    const delay = Math.max(0, (expires - KEY_REFRESH_LEAD_SEC) * 1000 - deps.now());
+    keyTimer = deps.setTimeout(() => {
+      keyTimer = null;
+      refreshKey().catch((error: unknown) => warn('server key refresh failed', error));
+    }, delay);
+  }
+
+  async function refreshKey(): Promise<void> {
+    const audio = await deps.serverRecording(vodId);
+    if (disposed) return;
+    if (!audio) {
+      warn('server key not refreshed', vodId);
+      return;
+    }
+    withKey(serverRanges, audio);
+    scheduleKeyRefresh(audio.expires);
   }
 
   // После SPA-перехода Twitch переиспользует <video>: около полсекунды там ещё прошлая запись, потом плеер
@@ -267,15 +358,18 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
       if (disposed) return;
       disposed = true;
       if (timer !== null) deps.clearInterval(timer);
+      if (keyTimer !== null) deps.clearTimeout(keyTimer);
       cancelBoundary();
       if (redirectRequested) deps.clearRedirect();
       bind(null);
       player?.dispose();
       overlay?.dispose();
       notice?.dispose();
+      offer?.dispose();
       player = null;
       overlay = null;
       notice = null;
+      offer = null;
     },
   };
 }

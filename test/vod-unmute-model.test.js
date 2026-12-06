@@ -43,11 +43,18 @@ test('parseVodIdFromUrl reads the id from twitch.tv/videos URLs only', () => {
 
 test('parseMuteInfo returns length and mute ranges', () => {
   const response = { data: { video: { lengthSeconds: 15120, muteInfo: { mutedSegmentConnection: { nodes: [{ offset: 9720, duration: 180 }] } } } } };
-  assert.deepEqual(parseMuteInfo(response), { lengthSeconds: 15120, ranges: [{ offset: 9720, duration: 180 }] });
+  assert.deepEqual(parseMuteInfo(response), { lengthSeconds: 15120, ranges: [{ offset: 9720, duration: 180 }], owner: null });
+});
+
+test('parseMuteInfo reads the channel login of the owner', () => {
+  const info = parseMuteInfo({ data: { video: { lengthSeconds: 100, owner: { login: 'streamer' }, muteInfo: null } } });
+  assert.equal(info.owner, 'streamer');
+  assert.equal(parseMuteInfo({ data: { video: { lengthSeconds: 100, owner: { login: 7 } } } }).owner, null);
+  assert.equal(parseMuteInfo({ data: { video: { lengthSeconds: 100, owner: null } } }).owner, null);
 });
 
 test('parseMuteInfo treats missing muteInfo as no ranges', () => {
-  assert.deepEqual(parseMuteInfo({ data: { video: { lengthSeconds: 100, muteInfo: null } } }), { lengthSeconds: 100, ranges: [] });
+  assert.deepEqual(parseMuteInfo({ data: { video: { lengthSeconds: 100, muteInfo: null } } }), { lengthSeconds: 100, ranges: [], owner: null });
 });
 
 test('parseMuteInfo returns null without a video', () => {
