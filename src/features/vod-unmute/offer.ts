@@ -3,10 +3,11 @@ import { CONTENT_SELECTOR } from './notice';
 const OFFER_CLASS = 'svp-server-offer';
 const QUESTION = 'Включить звук с сервера Свага+?';
 
-export type ServerOfferHandlers = { onEnable(): void; onDismiss(): void };
+export type ServerOfferHandlers = { onShown(): void; onEnable(): void; onDismiss(): void };
 
 export function renderServerOffer(doc: Document, handlers: ServerOfferHandlers): { dispose(): void } {
   let disposed = false;
+  let shown = false;
 
   function button(text: string, modifier: string, onClick: () => void): HTMLButtonElement {
     const element = doc.createElement('button');
@@ -31,7 +32,11 @@ export function renderServerOffer(doc: Document, handlers: ServerOfferHandlers):
   function ensure(): void {
     if (disposed) return;
     const content = doc.querySelector(CONTENT_SELECTOR);
-    if (content && row.parentElement !== content) content.append(row);
+    if (!content || row.parentElement === content) return;
+    content.append(row);
+    if (shown) return;
+    shown = true;
+    handlers.onShown();
   }
 
   const Observer = doc.defaultView?.MutationObserver ?? MutationObserver;

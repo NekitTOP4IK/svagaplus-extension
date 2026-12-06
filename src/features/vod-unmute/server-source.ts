@@ -74,12 +74,16 @@ export function buildServerRanges(
   timeBase: number | null,
 ): RestoreRange[] {
   const byNumber = new Map<number, RestoreSegment>();
+  const muted = new Set<number>();
   for (const segment of playlist.segments) {
     const number = segmentNumber(segment.name);
-    if (number !== null) byNumber.set(number, { url: '', start: segment.start, duration: segment.duration });
+    if (number === null) continue;
+    byNumber.set(number, { url: '', start: segment.start, duration: segment.duration });
+    if (segment.muted) muted.add(number);
   }
   const leadIn = new Set(audio.leadIn);
-  const wanted = [...new Set(audio.segments)].filter((n) => !covered.has(n) && byNumber.has(n)).sort((a, b) => a - b);
+  // Список сервера может отстать от Twitch: сегмент, который Twitch вернул со звуком, оверлей не играет.
+  const wanted = [...new Set(audio.segments)].filter((n) => !covered.has(n) && muted.has(n)).sort((a, b) => a - b);
   const groups: number[][] = [];
   for (const n of wanted) {
     const group = groups[groups.length - 1];

@@ -176,6 +176,18 @@ test('serverOffer dismiss only marks the offer as shown', async () => {
   assert.equal(broadcasts.length, 1);
 });
 
+test('serverOffer shown marks the offer as shown without a broadcast', async () => {
+  await resetServerState();
+  const broadcasts = [];
+  const deps = { broadcastSettingsChanged: async (settings) => { broadcasts.push(settings); } };
+  const result = await handleVodUnmuteMessage('vodUnmute:serverOffer', { action: 'shown' }, SENDER, deps);
+  assert.deepEqual(result, { ok: true });
+  const stored = fake.store.svagaplus_settings;
+  assert.equal(stored.vodServerAudioEnabled, false);
+  assert.equal(stored.vodServerAudioOffered, true);
+  assert.equal(broadcasts.length, 0);
+});
+
 test('serverOffer rejects an unknown action', async () => {
   await resetServerState();
   const result = await handleVodUnmuteMessage('vodUnmute:serverOffer', { action: 'nope' }, SENDER);

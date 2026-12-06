@@ -18,12 +18,15 @@ function recording(audio) {
 
 const AUDIO = { init: 'init.mp4', time_base: 66.066, segments: [5, 6, 9], lead_in: [4, 8] };
 
-function playlist() {
+function playlist(muted = [5, 6, 9]) {
   return {
     baseUrl: 'https://cdn/x/',
     initUri: 'init.mp4',
     renditions: [],
-    segments: Array.from({ length: 12 }, (_, i) => ({ name: `${i}.ts`, start: i * 10, duration: 10, muted: false })),
+    segments: Array.from({ length: 12 }, (_, i) => {
+      const isMuted = muted.includes(i);
+      return { name: isMuted ? `${i}-muted.ts` : `${i}.ts`, start: i * 10, duration: 10, muted: isMuted };
+    }),
   };
 }
 
@@ -122,6 +125,14 @@ test('buildServerRanges ignores numbers missing from the playlist', () => {
   const ranges = buildServerRanges(playlist(), audio, new Set(), null);
   assert.equal(ranges.length, 1);
   assert.equal(ranges[0].start, 50);
+});
+
+test('buildServerRanges skips numbers Twitch no longer mutes, an unmuted lead-in stays', () => {
+  const audio = parseServerRecording(recording(AUDIO), '42', BACKEND);
+  const ranges = buildServerRanges(playlist([6, 9]), audio, new Set(), null);
+  assert.deepEqual(ranges.map((r) => [r.start, r.end, r.leadIn]), [[60, 70, false], [90, 100, true]]);
+  assert.deepEqual(ranges[1].segments.map((s) => s.url), [`${BASE}8.mp4?e=1700000000&k=abc`, `${BASE}9.mp4?e=1700000000&k=abc`]);
+  assert.deepEqual(buildServerRanges(playlist([]), audio, new Set(), null), []);
 });
 
 test('withKey swaps the query on server ranges only', () => {

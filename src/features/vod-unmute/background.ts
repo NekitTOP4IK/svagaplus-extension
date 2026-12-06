@@ -94,14 +94,15 @@ async function handleServerRecording(vodId: unknown): Promise<unknown> {
 }
 
 async function handleServerOffer(action: unknown, deps: VodUnmuteDeps): Promise<unknown> {
-  if (action !== 'enable' && action !== 'dismiss') return { ok: false };
+  if (action !== 'shown' && action !== 'enable' && action !== 'dismiss') return { ok: false };
   try {
     const settings = await setExtensionSettings(
       action === 'enable'
         ? { vodServerAudioOffered: true, vodServerAudioEnabled: true }
         : { vodServerAudioOffered: true },
     );
-    await deps.broadcastSettingsChanged?.(settings);
+    // Без рассылки: она убирает плашку во всех вкладках, включая ту, где зритель ещё не ответил.
+    if (action !== 'shown') await deps.broadcastSettingsChanged?.(settings);
     return { ok: true };
   } catch {
     return { ok: false };

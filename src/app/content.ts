@@ -4,7 +4,7 @@ import { inspectViewer, refreshCurrentChannel, startTributeBadgesContent } from 
 import { startSocialRatingContent } from '../features/social-rating';
 import { startChatNotices } from '../features/banners';
 import { startBannerStream } from '../features/banners/stream';
-import { restartVodSession, startVodUnmuteContent, stopVodUnmuteContent, type RedirectChannel, type ServerSource } from '../features/vod-unmute';
+import { dismissServerOffer, restartVodSession, startVodUnmuteContent, stopVodUnmuteContent, type RedirectChannel, type ServerSource } from '../features/vod-unmute';
 import type { ServerAudio, ServerChannel } from '../features/vod-unmute/server-source';
 import { startDevtoolsContent } from '../devtools/seam';
 
@@ -64,6 +64,7 @@ const vodServer: ServerSource = {
     return (reply?.audio as ServerAudio | null | undefined) ?? null;
   },
   answerOffer: (action) => {
+    if (action === 'shown') serverSettings.offered = true;
     void ask({ type: 'vodUnmute:serverOffer', action });
   },
 };
@@ -73,6 +74,8 @@ function applyServerSettings(settings: { vodServerAudioEnabled?: boolean; vodSer
   const wasEnabled = serverSettings.enabled;
   if (typeof settings.vodServerAudioEnabled === 'boolean') serverSettings.enabled = settings.vodServerAudioEnabled;
   if (typeof settings.vodServerAudioOffered === 'boolean') serverSettings.offered = settings.vodServerAudioOffered;
+  // Не по переходу false → true: своё «показано» эта вкладка уже записала локально, без рассылки.
+  if (settings.vodServerAudioOffered === true) dismissServerOffer();
   if (serverSettings.enabled !== wasEnabled && vodUnmuteActive) restartVodSession();
 }
 

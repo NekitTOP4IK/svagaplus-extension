@@ -14,6 +14,7 @@ const MAX_START_SHIFT_SEC = 1;
 const KEY_REFRESH_LEAD_SEC = 60;
 // Пол защищает от цикла запросов, если часы зрителя ушли вперёд сервера; потолок — предел setTimeout.
 const MIN_KEY_REFRESH_MS = 60_000;
+const KEY_RETRY_MS = 60_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 // Ни mute, ни ровно 0: при выходе из тишины Chrome заново открывает вывод звука и перескакивает вперёд на ~40 мс.
 const WARMUP_VOLUME = 0.0001;
@@ -47,10 +48,21 @@ export type SessionDeps = {
   serverChannels: () => Promise<{ channels: ServerChannel[]; signedIn: boolean } | null>;
   serverRecording: (vodId: string) => Promise<ServerAudio | null>;
   renderOffer: typeof renderServerOffer;
-  answerOffer: (action: 'enable' | 'dismiss') => void;
+  answerOffer: (action: OfferAnswer) => void;
+};
+
+export type OfferAnswer = 'shown' | 'enable' | 'dismiss';
+export type SessionOptions = { redirected?: readonly string[] };
+export type VodSession = {
+  ready: Promise<void>;
+  dispose(options?: { keepRedirect?: boolean }): void;
+  redirected(): string[];
+  dismissOffer(): void;
 };
 
 const firstRestored = (range: RestoreRange): string => range.segments[range.leadIn ? 1 : 0].url;
+const restoredNumbers = (range: RestoreRange): string[] =>
+  range.segments.slice(range.leadIn ? 1 : 0).flatMap(({ url }) => restoredNumber(url) ?? []);
 
 function numberOfUrl(url: string): number | null {
   return segmentNumber(url.slice(url.lastIndexOf('/') + 1).split('?')[0]);
@@ -70,7 +82,7 @@ function withProbedStarts(
   });
 }
 
-export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): void; ready: Promise<void> } {
+export function startVodSession(vodId: string, deps: SessionDeps, options: SessionOptions = {}): VodSession {
   let disposed = false;
   let timer: unknown = null;
   let player: RangePlayer | null = null;
@@ -81,11 +93,15 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
   let boundVideo: HTMLVideoElement | null = null;
   let ranges: RestoreRange[] = [];
   let shown: RestoreRange[] = [];
-  let redirectRequested = false;
+  // Номера, на которые у вкладки, возможно, стоят правила: прошлая сессия той же записи их не сняла.
+  const carried = new Set(options.redirected ?? []);
+  let redirectedNumbers = [...carried];
+  let redirectRequested = carried.size > 0;
   let sync: SyncState = INITIAL_SYNC_STATE;
   let serverRanges: RestoreRange[] = [];
   let keyTimer: unknown = null;
   let offer: { dispose(): void } | null = null;
+  let offerClosed = false;
 
   const usable = (index: number): boolean => !sync.disabled.includes(index);
 
@@ -276,27 +292,41 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
   }
 
   function showOffer(): void {
+    if (offerClosed) return;
     const answer = (action: 'enable' | 'dismiss'): void => {
-      offer?.dispose();
-      offer = null;
+      closeOffer();
       deps.answerOffer(action);
     };
-    offer = deps.renderOffer(deps.document, { onEnable: () => answer('enable'), onDismiss: () => answer('dismiss') });
+    offer = deps.renderOffer(deps.document, {
+      onShown: () => deps.answerOffer('shown'),
+      onEnable: () => answer('enable'),
+      onDismiss: () => answer('dismiss'),
+    });
+  }
+
+  function closeOffer(): void {
+    offerClosed = true;
+    offer?.dispose();
+    offer = null;
   }
 
   function scheduleKeyRefresh(expires: number): void {
-    const delay = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_KEY_REFRESH_MS, (expires - KEY_REFRESH_LEAD_SEC) * 1000 - deps.now()));
+    armKeyRefresh(Math.min(MAX_TIMEOUT_MS, Math.max(MIN_KEY_REFRESH_MS, (expires - KEY_REFRESH_LEAD_SEC) * 1000 - deps.now())), false);
+  }
+
+  function armKeyRefresh(delay: number, isRetry: boolean): void {
     keyTimer = deps.setTimeout(() => {
       keyTimer = null;
-      refreshKey().catch((error: unknown) => warn('server key refresh failed', error));
+      refreshKey(isRetry).catch((error: unknown) => warn('server key refresh failed', error));
     }, delay);
   }
 
-  async function refreshKey(): Promise<void> {
-    const audio = await deps.serverRecording(vodId);
+  async function refreshKey(isRetry: boolean): Promise<void> {
+    const audio = await deps.serverRecording(vodId).catch(() => null);
     if (disposed) return;
     if (!audio) {
-      warn('server key not refreshed', vodId);
+      if (isRetry) warn('server key not refreshed', vodId);
+      else armKeyRefresh(KEY_RETRY_MS, true);
       return;
     }
     withKey(serverRanges, audio);
@@ -329,34 +359,44 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
 
   // Плеер Twitch сам качает -unmuted вместо -muted и декодирует звук одним потоком, поэтому стыка нет вовсе.
   // Диапазоны, которые он мог скачать до установки правил, остаются на оверлее: иначе после перемотки
-  // часть сегментов пришла бы со звуком, и оверлей звучал бы поверх.
+  // часть сегментов пришла бы со звуком, и оверлей звучал бы поверх. Перенесённые из прошлой сессии
+  // диапазоны подменяются снова без этой проверки: в буфере они уже могут лежать со звуком.
   async function redirectRanges(playlist: AudioPlaylist, candidates: RestoreRange[], lengthSeconds: number): Promise<RestoreRange[]> {
     const location = parseCdnLocation(playlist.baseUrl);
     if (!location || !candidates.length || !playlist.renditions.some((name) => name !== 'audio_only')) return [];
+    const wasRedirected = candidates.map((range) => restoredNumbers(range).some((number) => carried.has(number)));
     const [verified, settled] = await Promise.all([
-      Promise.all(candidates.map((range) => deps.segmentsExist(segmentCheckUrls(range, location, playlist.renditions)))),
+      Promise.all(
+        candidates.map((range, index) =>
+          wasRedirected[index] ? true : deps.segmentsExist(segmentCheckUrls(range, location, playlist.renditions)),
+        ),
+      ),
       playerSettled(lengthSeconds),
     ]);
     if (disposed) return [];
-    if (!settled) {
-      warn('player never showed this VOD, using overlay', vodId);
-      return [];
-    }
-    const video = deps.findVideo();
+    if (!settled) warn('player never showed this VOD, using overlay', vodId);
+    const video = settled ? deps.findVideo() : null;
     const buffered = video?.buffered
       ? Array.from({ length: video.buffered.length }, (_, i): [number, number] => [video.buffered.start(i), video.buffered.end(i)])
       : [];
     const chosen = candidates.filter(
-      (range, index) => verified[index] && !(video && rangeMayBeBuffered(range, buffered, video.currentTime)),
+      (range, index) =>
+        wasRedirected[index] || (settled && verified[index] && !(video && rangeMayBeBuffered(range, buffered, video.currentTime))),
     );
     info('redirect candidates', chosen.length, 'of', candidates.length, 'checked', verified.filter(Boolean).length);
-    const numbers = chosen.flatMap((range) =>
-      range.segments.slice(range.leadIn ? 1 : 0).flatMap(({ url }) => restoredNumber(url) ?? []),
-    );
-    if (!numbers.length) return [];
+    const numbers = chosen.flatMap(restoredNumbers);
+    if (!numbers.length) {
+      if (redirectedNumbers.length) deps.clearRedirect();
+      redirectedNumbers = [];
+      return [];
+    }
     redirectRequested = true;
+    redirectedNumbers = numbers;
     const ok = await deps.installRedirect({ ...location, numbers });
-    if (!ok) warn('redirect not installed, using overlay', vodId);
+    if (!ok) {
+      warn('redirect not installed, using overlay', vodId);
+      redirectedNumbers = [];
+    }
     return ok ? chosen : [];
   }
 
@@ -364,13 +404,15 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
 
   return {
     ready,
-    dispose() {
+    redirected: () => [...redirectedNumbers],
+    dismissOffer: closeOffer,
+    dispose({ keepRedirect = false } = {}) {
       if (disposed) return;
       disposed = true;
       if (timer !== null) deps.clearInterval(timer);
       if (keyTimer !== null) deps.clearTimeout(keyTimer);
       cancelBoundary();
-      if (redirectRequested) deps.clearRedirect();
+      if (redirectRequested && !keepRedirect) deps.clearRedirect();
       bind(null);
       player?.dispose();
       overlay?.dispose();

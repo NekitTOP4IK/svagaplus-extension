@@ -16,7 +16,7 @@ function page(html = ALERT) {
 const plate = (doc) => doc.querySelector('.muted-segments-alert__content');
 const offers = (doc) => [...doc.querySelectorAll('.svp-server-offer')];
 const buttons = (doc) => [...doc.querySelectorAll('.svp-server-offer button')];
-const noop = { onEnable() {}, onDismiss() {} };
+const noop = { onShown() {}, onEnable() {}, onDismiss() {} };
 
 test('adds a row with the question and two buttons under the Twitch text', () => {
   const doc = page();
@@ -31,7 +31,7 @@ test('adds a row with the question and two buttons under the Twitch text', () =>
 test('buttons call their handlers', () => {
   const doc = page();
   const clicks = [];
-  renderServerOffer(doc, { onEnable: () => clicks.push('enable'), onDismiss: () => clicks.push('dismiss') });
+  renderServerOffer(doc, { onShown() {}, onEnable: () => clicks.push('enable'), onDismiss: () => clicks.push('dismiss') });
   const [enable, dismiss] = buttons(doc);
   enable.click();
   dismiss.click();
@@ -60,4 +60,18 @@ test('dispose leaves the Twitch plate as it was', async () => {
   doc.querySelector('.player').innerHTML = ALERT;
   await flush();
   assert.equal(offers(doc).length, 0);
+});
+
+test('reports the offer as shown once, when the row first lands on the plate', async () => {
+  const doc = page('');
+  let shown = 0;
+  renderServerOffer(doc, { ...noop, onShown: () => { shown++; } });
+  assert.equal(shown, 0);
+  doc.querySelector('.player').innerHTML = ALERT;
+  await flush();
+  assert.equal(shown, 1);
+  doc.querySelector('.player').innerHTML = ALERT;
+  await flush();
+  assert.equal(offers(doc).length, 1);
+  assert.equal(shown, 1);
 });

@@ -1021,6 +1021,7 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
         if (typeof patch.vodServerAudioOffered !== 'boolean') return badRequest();
         nextPatch.vodServerAudioOffered = patch.vodServerAudioOffered;
       }
+      if ('vodServerAudioEnabled' in nextPatch) nextPatch.vodServerAudioOffered = true;
 
       return setExtensionSettings(nextPatch).then(async (settings) => {
         await broadcastSettingsChanged(settings);
