@@ -10,7 +10,7 @@ export type RestoreRange = {
   playFrom: number;
   leadIn: boolean;
   timeBase: number | null;
-  source: 'cdn';
+  source: 'cdn' | 'server';
   initUrl: string;
   segments: RestoreSegment[];
 };
