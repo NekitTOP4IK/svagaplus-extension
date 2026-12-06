@@ -219,7 +219,10 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
     const covered = new Set(cdn.flatMap((range) => range.segments.slice(range.leadIn ? 1 : 0).flatMap(({ url }) => numberOfUrl(url) ?? [])));
     const [redirected, server] = await Promise.all([
       redirectRanges(playlist, cdn, mute.lengthSeconds),
-      serverSource(mute, playlist, covered, timeBase),
+      serverSource(mute, playlist, covered, timeBase).catch((error: unknown) => {
+        warn('server source failed', error);
+        return [] as RestoreRange[];
+      }),
     ]);
     if (disposed) return;
     shown = [...cdn, ...server].sort((a, b) => a.start - b.start);

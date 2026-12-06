@@ -5,6 +5,7 @@ import { renderMutedNotice } from './notice';
 import { renderServerOffer } from './offer';
 import { renderSeekbarRanges } from './seekbar';
 import { startVodSession, type SessionDeps } from './session';
+import type { ServerAudio, ServerChannel } from './server-source';
 import { fetchAudioPlaylist, fetchMuteInfo, probeSegment, segmentsExist } from './twitch-api';
 import type { RedirectRequest } from './redirect';
 
@@ -13,7 +14,13 @@ export type RedirectChannel = {
   install: (request: RedirectRequest) => Promise<boolean>;
   clear: () => void;
 };
-type StartOptions = { startSession?: (vodId: string) => Session; redirect?: RedirectChannel };
+export type ServerSource = {
+  settings(): { enabled: boolean; offered: boolean };
+  channels(): Promise<{ channels: ServerChannel[]; signedIn: boolean } | null>;
+  recording(vodId: string): Promise<ServerAudio | null>;
+  answerOffer(action: 'enable' | 'dismiss'): void;
+};
+type StartOptions = { startSession?: (vodId: string) => Session; redirect?: RedirectChannel; server?: ServerSource };
 
 const NO_REDIRECT: RedirectChannel = { install: async () => false, clear: () => undefined };
 
@@ -23,6 +30,7 @@ let watching = false;
 let historyPatched = false;
 let startSession: (vodId: string) => Session = defaultStartSession;
 let redirect: RedirectChannel = NO_REDIRECT;
+let server: ServerSource | null = null;
 let currentVodId: string | null = null;
 let currentSession: Session | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -50,11 +58,11 @@ function defaultStartSession(vodId: string): Session {
     now: () => Date.now(),
     document,
     currentVodId: () => parseVodIdFromUrl(location.href),
-    serverAudio: { enabled: false, offered: true },
-    serverChannels: async () => null,
-    serverRecording: async () => null,
+    serverAudio: server ? server.settings() : { enabled: false, offered: true },
+    serverChannels: async () => (server ? server.channels() : null),
+    serverRecording: async (id) => (server ? server.recording(id) : null),
     renderOffer: renderServerOffer,
-    answerOffer: () => undefined,
+    answerOffer: (action) => server?.answerOffer(action),
   };
   return startVodSession(vodId, deps);
 }
@@ -92,8 +100,14 @@ export function startVodUnmuteContent(options: StartOptions = {}): void {
   watching = true;
   startSession = options.startSession ?? defaultStartSession;
   redirect = options.redirect ?? NO_REDIRECT;
+  server = options.server ?? null;
   patchHistory();
   pollTimer = setInterval(sync, URL_POLL_MS);
+  sync();
+}
+
+export function restartVodSession(): void {
+  currentVodId = null;
   sync();
 }
 

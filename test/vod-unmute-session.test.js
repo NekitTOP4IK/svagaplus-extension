@@ -582,6 +582,14 @@ test('403 from the server leaves the CDN part working', async () => {
   assert.doesNotMatch(s.calls.notices[0].text, /Свага\+/);
 });
 
+test('a rejecting server channel fetch leaves the CDN part working', async () => {
+  const s = setup({ serverAudio: ENABLED, channels: () => { throw new Error('boom'); } });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 150, 'cdn']]);
+  assert.equal(s.calls.players.length, 1);
+});
+
 test('an unreachable server segment drops that range', async () => {
   const s = setup({ playlistValue: tsPlaylist([[120, 150]]), reachable: (url) => !url.includes('srv.test'), serverAudio: ENABLED, channels: channelsOf(), recording: recordingOf([12, 13, 14]) });
   s.answer(owned(muteInfo([[120, 150]])));

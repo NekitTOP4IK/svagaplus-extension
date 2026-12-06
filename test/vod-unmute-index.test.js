@@ -8,7 +8,7 @@ global.document = dom.window.document;
 global.history = dom.window.history;
 global.location = dom.window.location;
 
-const { startVodUnmuteContent, stopVodUnmuteContent } = require('../dist-types/features/vod-unmute/index.js');
+const { restartVodSession, startVodUnmuteContent, stopVodUnmuteContent } = require('../dist-types/features/vod-unmute/index.js');
 
 function recorder() {
   const sessions = [];
@@ -95,4 +95,22 @@ test('the URL poll catches navigation the history patch cannot see', (t) => {
   t.mock.timers.tick(1000);
   assert.deepEqual(r.sessions.map((s) => s.vodId), ['111', '555']);
   assert.equal(r.sessions[0].disposed, true);
+});
+
+test('restartVodSession on the same VOD disposes the old session and starts a new one', () => {
+  const r = recorder();
+  startVodUnmuteContent(r);
+  restartVodSession();
+  assert.equal(r.sessions.length, 2);
+  assert.equal(r.sessions[0].disposed, true);
+  assert.equal(r.sessions[1].disposed, false);
+  assert.deepEqual(r.sessions.map((s) => s.vodId), ['111', '111']);
+});
+
+test('restartVodSession off a VOD page starts nothing', () => {
+  const r = recorder();
+  go('/olesha');
+  startVodUnmuteContent(r);
+  restartVodSession();
+  assert.equal(r.sessions.length, 0);
 });
