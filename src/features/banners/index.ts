@@ -26,11 +26,14 @@ import {
   dismissBanner,
   maintenancePhase,
   pickChatPlate,
+  RESTORED_MS,
   visibleBanners,
+  type Banner,
   type BannerState,
   type ChatPlate,
 } from './model';
-import { renderBanner, renderConnectionLost, retryLabel } from './render';
+import { enterPlate, leavePlate } from '../update-notice/motion';
+import { morphToRestored, renderBanner, renderConnectionLost, renderConnectionRestored, retryLabel } from './render';
 
 const CONNECTION_LOST_AFTER_FAILURES = 3;
 const RECHECK_MS = 60_000;
@@ -39,6 +42,14 @@ const COUNTDOWN_MS = 1000;
 interface Mounted {
   key: string;
   plate: HTMLElement;
+  /** Ещё не вставлена ни разу: появление проигрывается при первой вставке, не при переносе в новый DOM Twitch. */
+  fresh: boolean;
+}
+
+function bannerKey(banner: Banner, now: number): string {
+  const { id, title, message, dismissible, maintenance } = banner;
+  const times = maintenance ? `${maintenance.startsAt}-${maintenance.endsAt}:${maintenancePhase(maintenance, now)}` : '';
+  return JSON.stringify([id, title, message, dismissible, times]);
 }
 
 function chatInput(): Element | null {
@@ -75,8 +86,10 @@ export function startChatNotices(): void {
   let overrides: DevOverrides | null = null;
   let connection: ConnectionState = socket?.state() ?? { connected: true, failedAttempts: 0, nextRetryAt: null };
   let connectionHidden = false;
+  let restoredUntil: number | null = null;
   let mounted: Mounted | null = null;
   let countdown: number | null = null;
+  let restoreTimer: number | null = null;
   let generation = 0;
 
   const dismissUpdate = (notice: UpdateNotice): void => {
@@ -91,9 +104,29 @@ export function startChatNotices(): void {
     countdown = null;
   };
 
+  const stopRestoreTimer = (): void => {
+    if (restoreTimer === null) return;
+    window.clearTimeout(restoreTimer);
+    restoreTimer = null;
+  };
+
+  const dismissRestored = (preview: boolean): void => {
+    if (preview) {
+      clearPreview('connection');
+      return;
+    }
+    restoredUntil = null;
+    render();
+  };
+
   const place = (): void => {
     if (!mounted || mounted.plate.isConnected) return;
-    chatInput()?.before(mounted.plate);
+    const input = chatInput();
+    if (!input) return;
+    input.before(mounted.plate);
+    if (!mounted.fresh) return;
+    mounted.fresh = false;
+    enterPlate(mounted.plate);
   };
 
   const build = (plate: ChatPlate, now: number, preview: boolean): HTMLElement => {
@@ -111,6 +144,8 @@ export function startChatNotices(): void {
           connectionHidden = true;
           render();
         });
+      case 'restored':
+        return renderConnectionRestored(plate.until, now, () => dismissRestored(preview));
     }
   };
 
@@ -118,13 +153,12 @@ export function startChatNotices(): void {
     switch (plate.kind) {
       case 'update':
         return `update:${plate.notice.tone}:${plate.notice.version}`;
-      case 'banner': {
-        const { id, title, message, dismissible, maintenance } = plate.banner;
-        const times = maintenance ? `${maintenance.startsAt}-${maintenance.endsAt}:${maintenancePhase(maintenance, now)}` : '';
-        return `banner:${JSON.stringify([id, title, message, dismissible, times])}`;
-      }
+      case 'banner':
+        return `banner:${bannerKey(plate.banner, now)}`;
       case 'connection':
         return 'connection';
+      case 'restored':
+        return `restored:${plate.until}`;
     }
   };
 
@@ -137,24 +171,32 @@ export function startChatNotices(): void {
       update: deriveNotice(updates, version, now, FRONTEND_URL),
       connectionLost: lost,
       retryAt: connection.nextRetryAt,
+      restoredUntil,
       banners: visibleBanners(overrides ? withLocalBanners(banners, overrides) : banners, 'chat', now),
       now,
     });
 
+    const prefix = preview ? 'preview:' : '';
+    stopRestoreTimer();
+    if (chosen?.kind === 'restored') restoreTimer = window.setTimeout(render, chosen.until - now);
+
     if (!chosen) {
-      mounted?.plate.remove();
+      if (mounted) leavePlate(mounted.plate);
       mounted = null;
       stopCountdown();
       return;
     }
 
-    const key = (preview ? 'preview:' : '') + keyOf(chosen, now);
+    const key = prefix + keyOf(chosen, now);
     if (mounted?.key === key) {
       const label = mounted.plate.querySelector('.svp-notice__muted');
       if (label && chosen.kind === 'connection') label.textContent = retryLabel(secondsUntil(chosen.retryAt, now));
+    } else if (chosen.kind === 'restored' && mounted?.key === `${prefix}connection`) {
+      morphToRestored(mounted.plate, chosen.until, () => dismissRestored(preview !== null));
+      mounted = { key, plate: mounted.plate, fresh: false };
     } else {
-      mounted?.plate.remove();
-      mounted = { key, plate: build(chosen, now, preview !== null) };
+      if (mounted) leavePlate(mounted.plate);
+      mounted = { key, plate: build(chosen, now, preview !== null), fresh: true };
     }
     place();
 
@@ -180,6 +222,8 @@ export function startChatNotices(): void {
     if (area === 'local' && (bannersChanged(changes) || UPDATE_STATE_KEY in changes || devOverridesChanged(changes))) refresh();
   });
   socket?.onState((next) => {
+    if (next.connected && !connection.connected && mounted?.key === 'connection') restoredUntil = Date.now() + RESTORED_MS;
+    if (!next.connected) restoredUntil = null;
     if (next.connected) connectionHidden = false;
     connection = next;
     render();
@@ -200,14 +244,35 @@ export function startChatNotices(): void {
 }
 
 export function startPopupBanners(container: HTMLElement): void {
+  let shown = new Map<number, Omit<Mounted, 'fresh'>>();
+
   const render = (stored: BannerState, overrides: DevOverrides): void => {
     const state = withLocalBanners(stored, overrides);
     const now = Date.now();
-    container.replaceChildren(
-      ...visibleBanners(state, 'popup', now).map((banner) =>
-        renderBanner(banner, 'expanded', now, FRONTEND_URL, () => dismissById(banner.id)),
-      ),
-    );
+    const next = new Map<number, Omit<Mounted, 'fresh'>>();
+    const entering: HTMLElement[] = [];
+    for (const banner of visibleBanners(state, 'popup', now)) {
+      const key = bannerKey(banner, now);
+      const old = shown.get(banner.id);
+      if (old?.key === key) {
+        next.set(banner.id, old);
+        continue;
+      }
+      if (old) leavePlate(old.plate);
+      const plate = renderBanner(banner, 'expanded', now, FRONTEND_URL, () => dismissById(banner.id));
+      entering.push(plate);
+      next.set(banner.id, { key, plate });
+    }
+    for (const [id, old] of shown) if (!next.has(id)) leavePlate(old.plate);
+
+    let previous: HTMLElement | null = null;
+    for (const { plate } of next.values()) {
+      const slot: ChildNode | null = previous ? previous.nextSibling : container.firstChild;
+      if (slot !== plate) container.insertBefore(plate, slot);
+      previous = plate;
+    }
+    shown = next;
+    for (const plate of entering) enterPlate(plate);
   };
   const refresh = (): void => {
     Promise.all([getBannerState(), readDevOverrides()])

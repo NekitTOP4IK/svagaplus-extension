@@ -11,7 +11,7 @@ const NO_OVERRIDES: DevOverrides = {
   installTarget: null,
   localBanners: [],
   localDismissed: [],
-  preview: { update: null, connection: false },
+  preview: { update: null, connection: false, restoredAt: null },
   ratings: {},
   vodOverlayOnly: false,
 };

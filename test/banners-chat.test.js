@@ -43,6 +43,10 @@ const wait = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
 const intervalOf = (ms) => [...timers.active.values()].find((timer) => timer.ms === ms);
 const plateText = () => document.querySelector('#chat .svp-notice')?.textContent ?? null;
 const plates = () => document.querySelectorAll('#chat .svp-notice');
+const closeRestored = () => {
+  assert.match(plateText(), /Соединение восстановлено!/);
+  document.querySelector('#chat .svp-notice--restored .svp-notice__close').click();
+};
 
 const wire = (id, extra = {}) => ({
   id,
@@ -121,9 +125,16 @@ test('the connection-lost plate appears on the third failed attempt and counts d
   assert.match(plateText(), /Повтор через 2 с…/);
   assert.equal(plates().length, 1);
 
+  const lost = document.querySelector('#chat .svp-notice');
   socket.fire('connect');
-  assert.match(plateText(), /three/);
+  assert.equal(plates().length, 1);
+  assert.equal(document.querySelector('#chat .svp-notice'), lost);
+  assert.match(plateText(), /Соединение восстановлено!/);
+  assert.ok(lost.querySelector('.svp-notice__timer'));
   assert.equal(intervalOf(1000), undefined);
+
+  lost.querySelector('button[aria-label="Скрыть"]').click();
+  assert.match(plateText(), /three/);
 });
 
 test('the connection plate keeps its layout while a connect attempt is in flight', async () => {
@@ -143,6 +154,7 @@ test('the connection plate keeps its layout while a connect attempt is in flight
   assert.equal(document.querySelector('#chat .svp-notice'), plate);
   assert.match(plate.textContent, /Повтор через \d+ с…/);
   socket.fire('connect');
+  closeRestored();
 });
 
 test('closing the connection plate hides it until the next connect', async () => {
@@ -161,6 +173,7 @@ test('closing the connection plate hides it until the next connect', async () =>
   failTimes(socket, 2);
   assert.match(plateText(), /Потеряно соединение/);
   socket.fire('connect');
+  closeRestored();
 });
 
 test('the plate is re-attached when Twitch rebuilds the chat column', async () => {
@@ -285,11 +298,20 @@ test('the popup stack shows every popup banner in full and dismisses one at a ti
   assert.equal(container.querySelector('b').textContent, 'bold');
   assert.doesNotMatch(container.textContent, /second/);
 
+  const third = [...container.querySelectorAll('.svp-notice')].find((plate) => /third/.test(plate.textContent));
+
   container.querySelector('.svp-notice__close').click();
   await wait();
   assert.equal(container.querySelectorAll('.svp-notice').length, 1);
-  assert.match(container.textContent, /third/);
+  assert.equal(container.querySelector('.svp-notice'), third);
   assert.deepEqual(fake.store[BANNER_DISMISSED_KEY], [11]);
+
+  await putState([wire(11, { title: 'First', message: 'with **bold**' }), wire(13, { type: 'tip', message: 'third' }), wire(14, { message: 'fourth' })], [11]);
+  await wait();
+  const plates = [...container.querySelectorAll('.svp-notice')];
+  assert.equal(plates.length, 2);
+  assert.equal(plates[0], third);
+  assert.match(plates[1].textContent, /fourth/);
 });
 
 test.after(() => dom.window.close());

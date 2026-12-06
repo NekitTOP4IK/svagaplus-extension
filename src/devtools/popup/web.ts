@@ -40,11 +40,17 @@ export function webSection(shell: DevtoolsShell, extraLines?: RoomLines): HTMLEl
       return poll();
     });
   });
+  const reconnect = button('Переподключить', () => {
+    if (tabId !== null) void askTab(tabId, { type: 'devtools:reconnect' }).then(() => {
+      shell.refreshOverrides();
+      return poll();
+    });
+  });
   const openLog = button('Открыть лог', () => {
     if (tabId === null) return;
     void browser.tabs.create({ url: `${browser.runtime.getURL('src/devtools/log/log.html')}?tab=${tabId}` });
   });
-  const controls = [drop, offline, openLog];
+  const controls = [drop, offline, reconnect, openLog];
 
   async function poll(): Promise<void> {
     tabId = await activeTwitchTab().catch(() => null);
@@ -79,6 +85,12 @@ export function webSection(shell: DevtoolsShell, extraLines?: RoomLines): HTMLEl
       hint: 'Пока включено, переподключения проваливаются',
       color,
       control: offline,
+    }),
+    toolCard({
+      title: 'Переподключить сейчас',
+      hint: 'Снимает «сервер недоступен» и не ждёт бэкоффа. После плашки потери покажет «восстановлено»',
+      color,
+      control: reconnect,
     }),
     toolCard({ title: 'Лог сокета', hint: 'Входящие события в отдельной вкладке', color, control: row(openLog) }),
   ]);

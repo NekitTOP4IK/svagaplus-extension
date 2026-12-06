@@ -66,6 +66,14 @@ function drop(): boolean {
   return true;
 }
 
+/** Не ждёт таймера бэкоффа: снимает «сервер недоступен» и подключается сразу. */
+function reconnect(): boolean {
+  offline = false;
+  if (!raw || shared?.state().connected) return false;
+  raw.connect();
+  return true;
+}
+
 export function noteJoinAck(channelName: string, ack: unknown, reconnect: boolean): void {
   channel = channelName;
   if (!ack || typeof ack !== 'object') return;
@@ -98,6 +106,8 @@ function answer(message: { type: string; since?: unknown; on?: unknown; login?: 
       return room();
     case 'devtools:drop':
       return { ok: drop() };
+    case 'devtools:reconnect':
+      return { ok: reconnect() };
     case 'devtools:setOffline':
       offline = message.on === true;
       if (offline) drop();

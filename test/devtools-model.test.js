@@ -60,7 +60,9 @@ test('parseOverrides keeps valid values', () => {
   assert.deepEqual(parsed.ratings, { someone: { swag: -3, social: 7 } });
   assert.deepEqual(parsed.localBanners, [localBanner(-1)]);
   assert.deepEqual(parsed.localDismissed, [-2]);
-  assert.deepEqual(parsed.preview, { update: 'warning', connection: true });
+  assert.deepEqual(parsed.preview, { update: 'warning', connection: true, restoredAt: null });
+  assert.equal(parseOverrides({ preview: { restoredAt: 1_000 } }).preview.restoredAt, 1_000);
+  assert.equal(parseOverrides({ preview: { restoredAt: 'soon' } }).preview.restoredAt, null);
 });
 
 test('describeOverrides lists only active ones', () => {

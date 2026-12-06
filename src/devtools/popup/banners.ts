@@ -145,7 +145,9 @@ function localBannerList(color: string): HTMLElement {
   return card;
 }
 
-function setPreview(patch: { update?: NoticeTone | null; connection?: boolean }): void {
+const SCENARIO_LOST_MS = 4000;
+
+function setPreview(patch: { update?: NoticeTone | null; connection?: boolean; restoredAt?: number | null }): void {
   readOverrides()
     .then((o) => writeOverrides({ preview: { ...o.preview, ...patch } }))
     .catch(() => undefined);
@@ -173,9 +175,20 @@ export function bannersSection(): HTMLElement {
     }),
     toolCard({
       title: 'Баннер соединения',
-      hint: 'Только картинка, сокет не трогается',
+      hint: 'Только картинка, сокет не трогается. «Восстановить» переводит показанную потерю в «восстановлено»',
       color,
-      control: row(button('Показать', () => setPreview({ connection: true })), button('Убрать', () => setPreview({ connection: false }))),
+      stacked: true,
+      control: row(
+        button('Потеря', () => setPreview({ connection: true, restoredAt: null })),
+        button('Восстановить', () => setPreview({ connection: false, restoredAt: Date.now() })),
+        button('Убрать', () => setPreview({ connection: false, restoredAt: null })),
+      ),
+    }),
+    toolCard({
+      title: 'Сценарий потеря → восстановление',
+      hint: 'Потеря на 4 с с отсчётом, затем переход. Можно закрыть попап и смотреть в чат',
+      color,
+      control: button('Запустить', () => setPreview({ connection: false, restoredAt: Date.now() + SCENARIO_LOST_MS })),
     }),
     toolCard({
       title: 'Скрытые баннеры',

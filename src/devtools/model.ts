@@ -14,6 +14,8 @@ export type InstallOverride = 'store' | 'zip' | 'firefox';
 export interface DevPreview {
   update: NoticeTone | null;
   connection: boolean;
+  /** До этой отметки показывается потеря, после неё на RESTORED_MS — «восстановлено». */
+  restoredAt: number | null;
 }
 
 export interface RatingOverride {
@@ -36,7 +38,7 @@ export const EMPTY_OVERRIDES: DevOverrides = {
   installTarget: null,
   localBanners: [],
   localDismissed: [],
-  preview: { update: null, connection: false },
+  preview: { update: null, connection: false, restoredAt: null },
   ratings: {},
   vodOverlayOnly: false,
 };
@@ -92,6 +94,7 @@ export function parseOverrides(value: unknown): DevOverrides {
     preview: {
       update: TONES.includes(preview.update as NoticeTone) ? preview.update as NoticeTone : null,
       connection: preview.connection === true,
+      restoredAt: Number.isSafeInteger(preview.restoredAt) ? preview.restoredAt as number : null,
     },
     ratings: parseRatings(value.ratings),
     vodOverlayOnly: value.vodOverlayOnly === true,

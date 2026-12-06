@@ -3,12 +3,26 @@ import { FRONTEND_URL } from '../../shared/config';
 import { getUpdateState, setUpdateState, UPDATE_STATE_KEY } from '../../shared/storage';
 import { clearPreview, devOverridesChanged, previewPopupNotice, readDevOverrides } from '../../devtools/seam';
 import { deriveNotice, dismissNotice, type UpdateNotice } from './model';
+import { enterPlate, leavePlate } from './motion';
 import { renderNotice } from './render';
 
 export function startPopupUpdateNotice(container: HTMLElement): void {
   const manifestVersion = browser.runtime.getManifest().version;
   let notice: UpdateNotice | null = null;
   let previewed = false;
+  let shown: { key: string; plate: HTMLElement } | null = null;
+
+  const show = (next: UpdateNotice | null): void => {
+    const key = next ? `${previewed ? 'preview:' : ''}${next.tone}:${next.version}` : null;
+    if (shown?.key === key) return;
+    if (shown) leavePlate(shown.plate);
+    shown = null;
+    if (!next || key === null) return;
+    const plate = renderNotice(next, 'expanded', dismiss);
+    container.prepend(plate);
+    enterPlate(plate);
+    shown = { key, plate };
+  };
 
   const dismiss = (): void => {
     const seen = notice;
@@ -30,8 +44,7 @@ export function startPopupUpdateNotice(container: HTMLElement): void {
         const preview = previewPopupNotice(overrides, current, now);
         previewed = preview !== null;
         notice = preview ?? deriveNotice(state, current, now, FRONTEND_URL);
-        if (notice) container.replaceChildren(renderNotice(notice, 'expanded', dismiss));
-        else container.replaceChildren();
+        show(notice);
       })
       .catch(() => undefined);
   };

@@ -1,5 +1,5 @@
 import { FRONTEND_URL } from '../shared/config';
-import type { BannerState, ChatPlate } from '../features/banners/model';
+import { RESTORED_MS, type BannerState, type ChatPlate } from '../features/banners/model';
 import type { InstallTarget, UpdateNotice } from '../features/update-notice/model';
 import { getViewerAccount } from '../shared/storage';
 import { normalizeTwitchLogin } from '../shared/twitch';
@@ -26,7 +26,15 @@ export function withLocalBanners(state: BannerState, o: DevOverrides): BannerSta
 }
 
 export function previewPlate(o: DevOverrides, current: string, now: number): ChatPlate | null {
-  if (o.preview.connection) return { kind: 'connection', retryAt: now - (now % CONNECTION_PREVIEW_RETRY_MS) + CONNECTION_PREVIEW_RETRY_MS };
+  const { connection } = o.preview;
+  const restoredAt = o.preview.restoredAt ?? null;
+  if (restoredAt !== null && now >= restoredAt) {
+    if (now < restoredAt + RESTORED_MS) return { kind: 'restored', until: restoredAt + RESTORED_MS };
+  } else if (restoredAt !== null) {
+    return { kind: 'connection', retryAt: restoredAt };
+  } else if (connection) {
+    return { kind: 'connection', retryAt: now - (now % CONNECTION_PREVIEW_RETRY_MS) + CONNECTION_PREVIEW_RETRY_MS };
+  }
   if (o.preview.update) return { kind: 'update', notice: previewNotice(o.preview.update, current, now, FRONTEND_URL) };
   return null;
 }
@@ -46,7 +54,7 @@ export function dismissLocal(id: number): boolean {
 
 export function clearPreview(kind: 'update' | 'connection'): void {
   readOverrides()
-    .then((o) => writeOverrides({ preview: { ...o.preview, ...(kind === 'update' ? { update: null } : { connection: false }) } }))
+    .then((o) => writeOverrides({ preview: { ...o.preview, ...(kind === 'update' ? { update: null } : { connection: false, restoredAt: null }) } }))
     .catch(() => undefined);
 }
 

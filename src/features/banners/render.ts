@@ -1,3 +1,4 @@
+import { glowPlate, motionAllowed } from '../update-notice/motion';
 import { closeButton, element } from '../update-notice/render';
 import { iconSvg } from './icons';
 import { formatMaintenanceMeta, formatMaintenanceRange, type Banner, type BannerType } from './model';
@@ -132,4 +133,65 @@ export function renderConnectionLost(secondsLeft: number | null, onDismiss: () =
 
   body.append(iconSvg('offline', null), lines, closeButton(onDismiss));
   return root;
+}
+
+const MORPH_OUT_MS = 160;
+const MORPH_IN_MS = 280;
+
+function restoredParts(msLeft: number, onDismiss: () => void): Node[] {
+  const timer = element('span', 'svp-notice__timer');
+  timer.style.animationDuration = `${Math.max(0, msLeft)}ms`;
+  return [
+    iconSvg('online', null),
+    element('span', 'svp-notice__text', 'Соединение восстановлено!'),
+    closeButton(onDismiss),
+    timer,
+  ];
+}
+
+export function renderConnectionRestored(until: number, now: number, onDismiss: () => void): HTMLElement {
+  const root = element('div', 'svp-notice svp-notice--restored svp-notice--compact svp-notice--wrap');
+  root.setAttribute('role', 'status');
+  root.lang = 'ru';
+  const body = element('div', 'svp-notice__body');
+  body.append(...restoredParts(until - now, onDismiss));
+  root.append(element('span', 'svp-notice__bar'), body);
+  return root;
+}
+
+/** Перекрашивает плашку потери на месте: пересоздание дало бы скачок вместо перехода. */
+export function morphToRestored(root: HTMLElement, until: number, onDismiss: () => void): void {
+  const body = root.querySelector<HTMLElement>('.svp-notice__body');
+  if (!body) return;
+  const swap = (): void => {
+    if (root.classList.contains('svp-notice--restored')) return;
+    root.classList.remove('svp-notice--offline', 'svp-notice--multiline');
+    root.classList.add('svp-notice--restored');
+    body.replaceChildren(...restoredParts(until - Date.now(), onDismiss));
+    glowPlate(root);
+  };
+  if (!motionAllowed(root)) {
+    swap();
+    return;
+  }
+
+  const from = body.offsetHeight;
+  const fading = [...body.children].map((child) => child.animate(
+    [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-4px)' }],
+    { duration: MORPH_OUT_MS, easing: 'ease-in', fill: 'forwards' },
+  ));
+  Promise.all(fading.map((animation) => animation.finished))
+    .then(() => {
+      swap();
+      const to = body.offsetHeight;
+      body.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: MORPH_IN_MS, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+      for (const child of body.children) {
+        if (child.classList.contains('svp-notice__timer')) continue;
+        child.animate(
+          [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],
+          { duration: MORPH_IN_MS, easing: 'ease-out' },
+        );
+      }
+    })
+    .catch(swap);
 }

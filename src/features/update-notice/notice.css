@@ -1,5 +1,18 @@
 /* Update notice plate. Square corners are intentional. */
 
+/* Зарегистрированные цвета интерполируются: так плашка соединения плавно перетекает из серой в зелёную. */
+@property --svp-n {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #71717a;
+}
+
+@property --svp-n-ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #a1a1aa;
+}
+
 .svp-notice {
   --n: #e5372b;
   --n-ink: #ff6b5e;
@@ -33,7 +46,16 @@
 .svp-notice--announcement { --n: #9147ff; --n-ink: #bf94ff; }
 .svp-notice--danger { --n: #f43f5e; --n-ink: #fb7185; }
 .svp-notice--maintenance { --n: #f97316; --n-ink: #fb923c; }
-.svp-notice--offline { --n: #71717a; --n-ink: #a1a1aa; }
+
+.svp-notice--offline,
+.svp-notice--restored {
+  --n: var(--svp-n);
+  --n-ink: var(--svp-n-ink);
+  transition: --svp-n 0.7s ease-out, --svp-n-ink 0.7s ease-out;
+}
+
+.svp-notice--offline { --svp-n: #71717a; --svp-n-ink: #a1a1aa; }
+.svp-notice--restored { --svp-n: #22c55e; --svp-n-ink: #4ade80; }
 
 .tw-root--theme-light .svp-notice {
   --n-bg: #ffffff;
@@ -52,7 +74,10 @@
 .tw-root--theme-light .svp-notice--announcement { --n-ink: #6d28d9; }
 .tw-root--theme-light .svp-notice--danger { --n-ink: #be123c; }
 .tw-root--theme-light .svp-notice--maintenance { --n-ink: #c2410c; }
-.tw-root--theme-light .svp-notice--offline { --n-ink: #52525b; }
+.tw-root--theme-light .svp-notice--offline,
+.tw-root--theme-light .svp-notice--restored { --n-ink: var(--svp-n-ink); }
+.tw-root--theme-light .svp-notice--offline { --svp-n-ink: #52525b; }
+.tw-root--theme-light .svp-notice--restored { --svp-n-ink: #15803d; }
 
 .svp-notice__bar {
   flex: none;
@@ -304,21 +329,94 @@
   color: var(--n-muted);
 }
 
-.update-notice-slot {
+.svp-notice--entering .svp-notice__body {
+  animation: svp-notice-glow 1.8s ease-out var(--svp-glow-delay, 0s) both;
+}
+
+.svp-notice--entering .svp-notice__bar {
+  animation: svp-notice-bar 1.8s ease-out var(--svp-glow-delay, 0s) both;
+}
+
+.svp-notice--restored .svp-notice__body {
+  position: relative;
+  overflow: hidden;
+}
+
+.svp-notice--restored.svp-notice--entering .svp-notice__body::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--n) 28%, transparent) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: svp-restored-sweep 1.1s ease-out calc(var(--svp-glow-delay, 0s) + 0.12s) forwards;
+  pointer-events: none;
+}
+
+.svp-notice__timer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--n);
+  opacity: 0.85;
+  transform-origin: left;
+  animation: svp-notice-timer linear forwards;
+  pointer-events: none;
+}
+
+@keyframes svp-notice-glow {
+  0% {
+    border-color: var(--n-border);
+    box-shadow: 0 0 0 transparent, inset 0 0 0 transparent;
+  }
+  22% {
+    border-color: color-mix(in srgb, var(--n) 65%, var(--n-border));
+    box-shadow:
+      0 0 22px -2px color-mix(in srgb, var(--n) 55%, transparent),
+      inset 0 0 18px color-mix(in srgb, var(--n) 20%, transparent);
+  }
+  100% {
+    border-color: var(--n-border);
+    box-shadow: 0 0 0 transparent, inset 0 0 0 transparent;
+  }
+}
+
+@keyframes svp-notice-bar {
+  22% {
+    box-shadow:
+      0 0 10px var(--n),
+      0 0 28px color-mix(in srgb, var(--n) 70%, transparent);
+  }
+}
+
+@keyframes svp-restored-sweep {
+  to { transform: translateX(100%); }
+}
+
+@keyframes svp-notice-timer {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svp-notice--offline,
+  .svp-notice--restored {
+    transition: none;
+  }
+
+  .svp-notice--entering .svp-notice__body,
+  .svp-notice--entering .svp-notice__bar {
+    animation: none;
+  }
+
+  .svp-notice--restored.svp-notice--entering .svp-notice__body::before {
+    display: none;
+  }
+}
+
+/* Отступ у самой плашки, а не у контейнера: уходящая плашка схлопывает его вместе с собой, без скачка в конце. */
+.update-notice-slot > .svp-notice,
+.banner-stack > .svp-notice {
   margin-bottom: 8px;
-}
-
-.update-notice-slot:empty {
-  display: none;
-}
-
-.banner-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.banner-stack:empty {
-  display: none;
 }
