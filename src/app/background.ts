@@ -1013,6 +1013,14 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
         if (typeof patch.vodUnmuteEnabled !== 'boolean') return badRequest();
         nextPatch.vodUnmuteEnabled = patch.vodUnmuteEnabled;
       }
+      if ('vodServerAudioEnabled' in patch) {
+        if (typeof patch.vodServerAudioEnabled !== 'boolean') return badRequest();
+        nextPatch.vodServerAudioEnabled = patch.vodServerAudioEnabled;
+      }
+      if ('vodServerAudioOffered' in patch) {
+        if (typeof patch.vodServerAudioOffered !== 'boolean') return badRequest();
+        nextPatch.vodServerAudioOffered = patch.vodServerAudioOffered;
+      }
 
       return setExtensionSettings(nextPatch).then(async (settings) => {
         await broadcastSettingsChanged(settings);

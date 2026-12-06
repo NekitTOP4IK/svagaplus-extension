@@ -12,6 +12,8 @@ export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   socialRatingEnabled: true,
   customNicknamesEnabled: true,
   vodUnmuteEnabled: true,
+  vodServerAudioEnabled: false,
+  vodServerAudioOffered: false,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -36,6 +38,12 @@ export async function getExtensionSettings(): Promise<ExtensionSettings> {
     vodUnmuteEnabled: typeof stored.vodUnmuteEnabled === 'boolean'
       ? stored.vodUnmuteEnabled
       : DEFAULT_EXTENSION_SETTINGS.vodUnmuteEnabled,
+    vodServerAudioEnabled: typeof stored.vodServerAudioEnabled === 'boolean'
+      ? stored.vodServerAudioEnabled
+      : DEFAULT_EXTENSION_SETTINGS.vodServerAudioEnabled,
+    vodServerAudioOffered: typeof stored.vodServerAudioOffered === 'boolean'
+      ? stored.vodServerAudioOffered
+      : DEFAULT_EXTENSION_SETTINGS.vodServerAudioOffered,
   };
 }
 
@@ -51,6 +59,12 @@ export async function setExtensionSettings(patch: Partial<ExtensionSettings>): P
     vodUnmuteEnabled: typeof patch.vodUnmuteEnabled === 'boolean'
       ? patch.vodUnmuteEnabled
       : current.vodUnmuteEnabled,
+    vodServerAudioEnabled: typeof patch.vodServerAudioEnabled === 'boolean'
+      ? patch.vodServerAudioEnabled
+      : current.vodServerAudioEnabled,
+    vodServerAudioOffered: typeof patch.vodServerAudioOffered === 'boolean'
+      ? patch.vodServerAudioOffered
+      : current.vodServerAudioOffered,
   };
   await browser.storage.local.set({ [SETTINGS_KEY]: next });
   return next;
