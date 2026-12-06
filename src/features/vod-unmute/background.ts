@@ -69,7 +69,7 @@ async function handleServerChannels(): Promise<unknown> {
     if (channelsCache && channelsCache.expiresAt > Date.now()) {
       return { ok: true, channels: channelsCache.channels, signedIn };
     }
-    const { json } = await fetchServerJson('/api/v3/vod-segments/channels', token);
+    const { json } = await fetchServerJson('/api/v3/vod-segments/channels', null);
     const channels = parseServerChannels(json);
     if (!channels) return { ok: false };
     channelsCache = { expiresAt: Date.now() + CHANNELS_TTL_MS, channels };

@@ -72,7 +72,7 @@ test('serverChannels caches the list for the next call and reports signedIn', as
   assert.deepEqual(second, first);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://example.test/api/v3/vod-segments/channels');
-  assert.equal(calls[0].headers.Authorization, 'Bearer tok-1');
+  assert.equal(calls[0].headers, undefined);
 });
 
 test('serverChannels does not cache a failed fetch and works without a token', async () => {
@@ -180,4 +180,31 @@ test('serverOffer rejects an unknown action', async () => {
   await resetServerState();
   const result = await handleVodUnmuteMessage('vodUnmute:serverOffer', { action: 'nope' }, SENDER);
   assert.deepEqual(result, { ok: false });
+});
+
+test('serverChannels refetches after the 5 minute cache expires', async () => {
+  await resetServerState();
+  const calls = stubFetch(() => ({ body: CHANNELS_BODY }));
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    await handleVodUnmuteMessage('vodUnmute:serverChannels', {}, SENDER);
+    now += 5 * 60 * 1000 - 1;
+    await handleVodUnmuteMessage('vodUnmute:serverChannels', {}, SENDER);
+    assert.equal(calls.length, 1);
+    now += 2;
+    await handleVodUnmuteMessage('vodUnmute:serverChannels', {}, SENDER);
+    assert.equal(calls.length, 2);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('serverChannels is still requested when the setting is on and the offer was shown', async () => {
+  await resetServerState({ vodServerAudioEnabled: true, vodServerAudioOffered: true });
+  const calls = stubFetch(() => ({ body: CHANNELS_BODY }));
+  const result = await handleVodUnmuteMessage('vodUnmute:serverChannels', {}, SENDER);
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
 });
