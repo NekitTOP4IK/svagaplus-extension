@@ -673,3 +673,38 @@ test('a reply after dispose draws nothing', async () => {
   await o.session.ready;
   assert.equal(o.calls.offers.length, 0);
 });
+
+test('a key that already expired is refreshed after a minute, without a loop', async () => {
+  const s = setup({
+    playlistValue: tsPlaylist([[120, 150]]),
+    serverAudio: ENABLED,
+    channels: channelsOf(),
+    recording: () => recordingOf([12, 13, 14], { expires: 10 }),
+    now: () => 5_000_000,
+  });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.deepEqual(s.calls.timeouts.map((t) => t.ms), [60_000]);
+  assert.deepEqual(s.calls.recordings, ['42']);
+  s.calls.timeouts[0].fn();
+  await flush();
+  assert.deepEqual(s.calls.recordings, ['42', '42']);
+  assert.deepEqual(s.calls.timeouts.map((t) => t.ms), [60_000, 60_000]);
+});
+
+test('a far expiry stays within the setTimeout limit', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: ENABLED, channels: channelsOf(), recording: recordingOf([12, 13, 14], { expires: 1e10 }) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.deepEqual(s.calls.timeouts.map((t) => t.ms), [2_147_483_647]);
+});
+
+test('no recording request for a subscribers channel without sign-in, the CDN part still works', async () => {
+  const s = setup({ serverAudio: ENABLED, channels: channelsOf({ mode: 'subscribers' }, false), recording: recordingOf([12, 13, 14]) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.equal(s.calls.channelRequests, 1);
+  assert.deepEqual(s.calls.recordings, []);
+  assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 150, 'cdn']]);
+  assert.equal(s.calls.players.length, 1);
+});

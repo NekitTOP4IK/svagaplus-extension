@@ -12,6 +12,9 @@ export const PRELOAD_SEC = 20;
 export const TICK_MS = 250;
 const MAX_START_SHIFT_SEC = 1;
 const KEY_REFRESH_LEAD_SEC = 60;
+// Пол защищает от цикла запросов, если часы зрителя ушли вперёд сервера; потолок — предел setTimeout.
+const MIN_KEY_REFRESH_MS = 60_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 // Ни mute, ни ровно 0: при выходе из тишины Chrome заново открывает вывод звука и перескакивает вперёд на ~40 мс.
 const WARMUP_VOLUME = 0.0001;
 
@@ -243,6 +246,7 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
       if (shouldOffer(channel, list.signedIn, playlist, covered)) showOffer();
       return [];
     }
+    if (!mayHaveAccess(channel, list.signedIn)) return [];
     const audio = await deps.serverRecording(vodId);
     if (disposed || !audio) return [];
     const serverBase = audio.timeBase ?? timeBase;
@@ -256,9 +260,12 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
     return restored;
   }
 
+  function mayHaveAccess(channel: ServerChannel, signedIn: boolean): boolean {
+    return channel.mode === 'everyone' || signedIn;
+  }
+
   function shouldOffer(channel: ServerChannel, signedIn: boolean, playlist: AudioPlaylist, covered: ReadonlySet<number>): boolean {
-    if (!channel.readyVods.includes(vodId)) return false;
-    if (channel.mode !== 'everyone' && !signedIn) return false;
+    if (!channel.readyVods.includes(vodId) || !mayHaveAccess(channel, signedIn)) return false;
     return playlist.segments.some((segment) => {
       const number = segment.muted ? segmentNumber(segment.name) : null;
       return number !== null && !covered.has(number);
@@ -275,7 +282,7 @@ export function startVodSession(vodId: string, deps: SessionDeps): { dispose(): 
   }
 
   function scheduleKeyRefresh(expires: number): void {
-    const delay = Math.max(0, (expires - KEY_REFRESH_LEAD_SEC) * 1000 - deps.now());
+    const delay = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_KEY_REFRESH_MS, (expires - KEY_REFRESH_LEAD_SEC) * 1000 - deps.now()));
     keyTimer = deps.setTimeout(() => {
       keyTimer = null;
       refreshKey().catch((error: unknown) => warn('server key refresh failed', error));
