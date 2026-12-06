@@ -976,7 +976,7 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
   if (sender.id && sender.id !== browser.runtime.id) return undefined;
   if (!message || typeof message !== 'object' || typeof (message as { type?: unknown }).type !== 'string') return undefined;
 
-  const vodUnmute = handleVodUnmuteMessage((message as { type: string }).type, message, sender);
+  const vodUnmute = handleVodUnmuteMessage((message as { type: string }).type, message, sender, { broadcastSettingsChanged });
   if (vodUnmute) return vodUnmute;
 
   switch ((message as { type: string }).type) {
