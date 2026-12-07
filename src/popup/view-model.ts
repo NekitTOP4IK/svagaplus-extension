@@ -60,6 +60,7 @@ export interface PopupView {
   socialRatingEnabled: boolean;
   customNicknamesEnabled: boolean;
   vodUnmuteEnabled: boolean;
+  vodServerAudioEnabled: boolean;
   banner: PopupErrorBanner | null;
   metricsState: RatingViewState;
   /** Set when the panel has nothing to show and collapses into a grey strip. */
@@ -135,6 +136,7 @@ export function derivePopupView(state: PopupState): PopupView {
     socialRatingEnabled: state.settings.socialRatingEnabled,
     customNicknamesEnabled: state.settings.customNicknamesEnabled,
     vodUnmuteEnabled: state.settings.vodUnmuteEnabled,
+    vodServerAudioEnabled: state.settings.vodServerAudioEnabled,
     banner: state.banner,
     metricsState,
     metricsLock,

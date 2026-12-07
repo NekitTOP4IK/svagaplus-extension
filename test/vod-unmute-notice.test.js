@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const test = require('node:test');
 
-const { renderMutedNotice } = require('../dist-types/features/vod-unmute/notice.js');
+const { mutedNoticeText, renderMutedNotice } = require('../dist-types/features/vod-unmute/notice.js');
 
 const ALERT = '<div data-test-selector="muted-segments-alert-overlay-presentation__wrapper"><div class="muted-segments-alert__content">'
   + '<p class="CoreText-x">Видео содержит материалы, принадлежащие третьей стороне.</p></div></div>';
@@ -64,4 +64,10 @@ test('update changes the text and dispose brings the Twitch text back', async ()
   doc.querySelector('.player').innerHTML = ALERT;
   await flush();
   assert.equal(ours(doc).length, 0);
+});
+
+test('the notice text names the Svaga+ server when some audio comes from it', () => {
+  assert.match(mutedNoticeText(2, 3, true), /голубым — с сервера Свага\+/);
+  assert.match(mutedNoticeText(2, 3, true), /^попробует вернуть звук в 2 из 3 заглушённых фрагментов/);
+  assert.doesNotMatch(mutedNoticeText(2, 3, false), /Свага\+/);
 });

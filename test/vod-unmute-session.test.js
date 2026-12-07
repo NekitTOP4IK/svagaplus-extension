@@ -31,8 +31,8 @@ function fakeVideo(patch = {}) {
   };
 }
 
-function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, timeBase = 62, loadResult = true, video = fakeVideo(), vodId = () => '42', exists = () => true, redirectOk = true, now = () => 0 } = {}) {
-  const calls = { players: [], seekbars: [], notices: [], intervals: [], timeouts: [], cleared: 0, clearedTimeouts: 0, loads: [], decodeTimes: [], checks: [], redirects: [], redirectClears: 0 };
+function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, timeBase = 62, loadResult = true, video = fakeVideo(), vodId = () => '42', exists = () => true, redirectOk = true, now = () => 0, serverAudio = { enabled: false, offered: true }, channels = null, recording = null, options } = {}) {
+  const calls = { players: [], seekbars: [], notices: [], intervals: [], timeouts: [], cleared: 0, clearedTimeouts: 0, loads: [], decodeTimes: [], checks: [], redirects: [], redirectClears: 0, channelRequests: 0, recordings: [], offers: [], answers: [] };
   let resolveMute;
   const deps = {
     fetchMuteInfo: () => new Promise((resolve) => { resolveMute = resolve; }),
@@ -97,8 +97,24 @@ function setup({ mute = [[120, 150]], playlistValue, reachable = () => true, tim
     now,
     document: {},
     currentVodId: vodId,
+    serverAudio,
+    serverChannels: async () => {
+      calls.channelRequests++;
+      return typeof channels === 'function' ? channels() : channels;
+    },
+    serverRecording: async (id) => {
+      calls.recordings.push(id);
+      return typeof recording === 'function' ? recording(calls.recordings.length) : recording;
+    },
+    renderOffer: (_doc, handlers) => {
+      const offer = { handlers, disposed: false, dispose() { offer.disposed = true; } };
+      calls.offers.push(offer);
+      handlers.onShown();
+      return offer;
+    },
+    answerOffer: (action) => { calls.answers.push(action); },
   };
-  const session = startVodSession('42', deps);
+  const session = startVodSession('42', deps, options);
   const answer = (value) => resolveMute(value);
   return { session, calls, answer, video, tick: () => calls.intervals[0].fn() };
 }
@@ -429,4 +445,376 @@ test('a playlist without video renditions is never redirected', async () => {
   await s.session.ready;
   assert.equal(s.calls.checks.length, 0);
   assert.equal(s.calls.players.length, 1);
+});
+
+
+const tsPlaylist = (ranges) => {
+  const value = playlist(ranges);
+  return { ...value, initUri: null, segments: value.segments.map((segment) => ({ ...segment, name: segment.name.replace('.mp4', '.ts') })) };
+};
+const recordingOf = (segments, { key = 'k1', expires = 1000, leadIn = [], timeBase = 62 } = {}) => ({
+  baseUrl: 'https://srv.test/api/v3/vod-segments/42/audio_only/',
+  query: `e=${expires}&k=${key}`,
+  init: 'init.mp4',
+  timeBase,
+  segments,
+  leadIn,
+  expires,
+});
+const channelsOf = (patch = {}, signedIn = false) => ({ channels: [{ login: 'streamer', mode: 'everyone', readyVods: ['42'], ...patch }], signedIn });
+const owned = (info) => ({ ...info, owner: 'streamer' });
+const ENABLED = { enabled: true, offered: true };
+const NOT_OFFERED = { enabled: false, offered: false };
+const spans = (overlay) => overlay.ranges.map((r) => [Math.round(r.start), r.end, r.source]);
+
+test('server ranges play through the overlay on a TS VOD', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: ENABLED, channels: channelsOf(), recording: recordingOf([12, 13, 14]) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.deepEqual(s.calls.recordings, ['42']);
+  assert.equal(s.calls.players.length, 1);
+  assert.deepEqual(s.calls.redirects, []);
+  assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 150, 'server']]);
+  assert.match(s.calls.notices[0].text, /голубым — с сервера Свага\+/);
+  assert.deepEqual(s.calls.decodeTimes.map((c) => c.url), ['https://srv.test/api/v3/vod-segments/42/audio_only/12.mp4?e=1000&k=k1']);
+  s.video.currentTime = 125;
+  s.tick();
+  const range = s.calls.loads[0].range;
+  assert.equal(range.initUrl, 'https://srv.test/api/v3/vod-segments/42/audio_only/init.mp4?e=1000&k=k1');
+  assert.ok(Math.abs(range.start - 120.02) < 1e-9);
+});
+
+test('server skips numbers the CDN restored', async () => {
+  const s = setup({
+    reachable: (url) => !url.endsWith('/14-unmuted.mp4'),
+    serverAudio: ENABLED,
+    channels: channelsOf(),
+    recording: recordingOf([12, 13, 14]),
+  });
+  s.answer(owned(muteInfo([[120, 140], [140, 150]])));
+  await s.session.ready;
+  assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 140, 'cdn'], [140, 150, 'server']]);
+  s.video.currentTime = 145;
+  s.tick();
+  assert.deepEqual(s.calls.loads[0].range.segments.map((seg) => seg.url), ['https://srv.test/api/v3/vod-segments/42/audio_only/14.mp4?e=1000&k=k1']);
+});
+
+test('server ranges are never redirected and sort with the CDN ones', async () => {
+  const s = setup({
+    playlistValue: cdnPlaylist([[120, 150], [300, 330]]),
+    reachable: (url) => !url.endsWith('/12-unmuted.mp4'),
+    serverAudio: ENABLED,
+    channels: channelsOf(),
+    recording: recordingOf([12, 13, 14, 30, 31, 32]),
+  });
+  s.answer(owned(muteInfo([[120, 150], [300, 330]])));
+  await s.session.ready;
+  assert.deepEqual(s.calls.redirects.map((r) => r.numbers), [['30', '31', '32']]);
+  assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 150, 'server'], [300, 330, 'cdn']]);
+  assert.equal(s.calls.players.length, 1);
+});
+
+test('no offer and no recording request for a subscribers channel without sign-in', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: channelsOf({ mode: 'subscribers' }, false) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.equal(s.calls.channelRequests, 1);
+  assert.equal(s.calls.offers.length, 0);
+  assert.deepEqual(s.calls.recordings, []);
+});
+
+test('offer shows once conditions hold and answers through answerOffer', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: channelsOf({ mode: 'subscribers' }, true) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.equal(s.calls.offers.length, 1);
+  assert.deepEqual(s.calls.recordings, []);
+  s.calls.offers[0].handlers.onDismiss();
+  assert.deepEqual(s.calls.answers, ['shown', 'dismiss']);
+  assert.equal(s.calls.offers[0].disposed, true);
+});
+
+test('the offer answers enable and leaves the restart to the caller', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: channelsOf() });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  s.calls.offers[0].handlers.onEnable();
+  await flush();
+  assert.deepEqual(s.calls.answers, ['shown', 'enable']);
+  assert.equal(s.calls.offers[0].disposed, true);
+  assert.deepEqual(s.calls.recordings, []);
+});
+
+test('no offer when the VOD is not ready on the server or the CDN restored every muted number', async () => {
+  const notReady = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: channelsOf({ readyVods: ['7'] }) });
+  notReady.answer(owned(muteInfo([[120, 150]])));
+  await notReady.session.ready;
+  assert.equal(notReady.calls.offers.length, 0);
+  const restored = setup({ serverAudio: NOT_OFFERED, channels: channelsOf() });
+  restored.answer(owned(muteInfo([[120, 150]])));
+  await restored.session.ready;
+  assert.equal(restored.calls.offers.length, 0);
+});
+
+test('nothing goes to the server once the offer was answered and the setting is off', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), channels: channelsOf(), recording: recordingOf([12, 13, 14]) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.equal(s.calls.channelRequests, 0);
+  assert.deepEqual(s.calls.recordings, []);
+  assert.equal(s.calls.offers.length, 0);
+});
+
+test('a VOD without an owner login asks the server nothing', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: ENABLED, channels: channelsOf(), recording: recordingOf([12, 13, 14]) });
+  s.answer(muteInfo([[120, 150]]));
+  await s.session.ready;
+  assert.equal(s.calls.channelRequests, 0);
+  assert.deepEqual(s.calls.recordings, []);
+});
+
+test('403 from the server leaves the CDN part working', async () => {
+  const s = setup({ serverAudio: ENABLED, channels: channelsOf(), recording: null });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.deepEqual(s.calls.recordings, ['42']);
+  assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 150, 'cdn']]);
+  assert.equal(s.calls.players.length, 1);
+  assert.doesNotMatch(s.calls.notices[0].text, /Свага\+/);
+});
+
+test('a rejecting server channel fetch leaves the CDN part working', async () => {
+  const s = setup({ serverAudio: ENABLED, channels: () => { throw new Error('boom'); } });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 150, 'cdn']]);
+  assert.equal(s.calls.players.length, 1);
+});
+
+test('an unreachable server segment drops that range', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), reachable: (url) => !url.includes('srv.test'), serverAudio: ENABLED, channels: channelsOf(), recording: recordingOf([12, 13, 14]) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.equal(s.calls.seekbars.length, 0);
+  assert.equal(s.calls.players.length, 0);
+});
+
+test('key refresh rewrites urls before expiry', async () => {
+  const s = setup({
+    playlistValue: tsPlaylist([[120, 150]]),
+    serverAudio: ENABLED,
+    channels: channelsOf(),
+    recording: (n) => (n === 1 ? recordingOf([12, 13, 14]) : recordingOf([12, 13, 14], { key: 'k2', expires: 2000 })),
+    now: () => 100_000,
+  });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  const refresh = s.calls.timeouts.find((t) => t.ms === 840_000);
+  assert.ok(refresh);
+  refresh.fn();
+  await flush();
+  assert.deepEqual(s.calls.recordings, ['42', '42']);
+  s.video.currentTime = 125;
+  s.tick();
+  const range = s.calls.loads[0].range;
+  assert.equal(range.initUrl, 'https://srv.test/api/v3/vod-segments/42/audio_only/init.mp4?e=2000&k=k2');
+  assert.ok(range.segments.every((seg) => seg.url.endsWith('?e=2000&k=k2')));
+  assert.ok(s.calls.timeouts.some((t) => t.ms === 1_840_000));
+});
+
+test('a failed key refresh is retried once after a minute, then refreshing stops with the old urls', async () => {
+  const s = setup({
+    playlistValue: tsPlaylist([[120, 150]]),
+    serverAudio: ENABLED,
+    channels: channelsOf(),
+    recording: (n) => (n === 1 ? recordingOf([12, 13, 14]) : null),
+  });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  const before = s.calls.timeouts.length;
+  s.calls.timeouts.find((t) => t.ms === 940_000).fn();
+  await flush();
+  assert.equal(s.calls.timeouts.length, before + 1);
+  assert.equal(s.calls.timeouts.at(-1).ms, 60_000);
+  s.calls.timeouts.at(-1).fn();
+  await flush();
+  assert.deepEqual(s.calls.recordings, ['42', '42', '42']);
+  assert.equal(s.calls.timeouts.length, before + 1);
+  s.video.currentTime = 125;
+  s.tick();
+  assert.ok(s.calls.loads[0].range.segments.every((seg) => seg.url.endsWith('?e=1000&k=k1')));
+});
+
+test('dispose clears the key timer and removes the offer', async () => {
+  const keyed = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: ENABLED, channels: channelsOf(), recording: recordingOf([12, 13, 14]) });
+  keyed.answer(owned(muteInfo([[120, 150]])));
+  await keyed.session.ready;
+  const cleared = keyed.calls.clearedTimeouts;
+  keyed.session.dispose();
+  assert.ok(keyed.calls.clearedTimeouts > cleared);
+  const offered = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: channelsOf() });
+  offered.answer(owned(muteInfo([[120, 150]])));
+  await offered.session.ready;
+  offered.session.dispose();
+  assert.equal(offered.calls.offers[0].disposed, true);
+  assert.deepEqual(offered.calls.answers, ['shown']);
+});
+
+test('a reply after dispose draws nothing', async () => {
+  let release;
+  const s = setup({
+    playlistValue: tsPlaylist([[120, 150]]),
+    serverAudio: ENABLED,
+    channels: channelsOf(),
+    recording: () => new Promise((resolve) => { release = resolve; }),
+  });
+  s.answer(owned(muteInfo([[120, 150]])));
+  for (let i = 0; i < 10; i++) await flush();
+  s.session.dispose();
+  release(recordingOf([12, 13, 14]));
+  await s.session.ready;
+  assert.equal(s.calls.seekbars.length, 0);
+  assert.equal(s.calls.players.length, 0);
+  assert.equal(s.calls.notices.length, 0);
+  assert.equal(s.calls.timeouts.length, 0);
+
+  let releaseChannels;
+  const o = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: () => new Promise((resolve) => { releaseChannels = resolve; }) });
+  o.answer(owned(muteInfo([[120, 150]])));
+  for (let i = 0; i < 10; i++) await flush();
+  o.session.dispose();
+  releaseChannels(channelsOf());
+  await o.session.ready;
+  assert.equal(o.calls.offers.length, 0);
+});
+
+test('a key that already expired is refreshed after a minute, without a loop', async () => {
+  const s = setup({
+    playlistValue: tsPlaylist([[120, 150]]),
+    serverAudio: ENABLED,
+    channels: channelsOf(),
+    recording: () => recordingOf([12, 13, 14], { expires: 10 }),
+    now: () => 5_000_000,
+  });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.deepEqual(s.calls.timeouts.map((t) => t.ms), [60_000]);
+  assert.deepEqual(s.calls.recordings, ['42']);
+  s.calls.timeouts[0].fn();
+  await flush();
+  assert.deepEqual(s.calls.recordings, ['42', '42']);
+  assert.deepEqual(s.calls.timeouts.map((t) => t.ms), [60_000, 60_000]);
+});
+
+test('a far expiry stays within the setTimeout limit', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: ENABLED, channels: channelsOf(), recording: recordingOf([12, 13, 14], { expires: 1e10 }) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.deepEqual(s.calls.timeouts.map((t) => t.ms), [2_147_483_647]);
+});
+
+test('no recording request for a subscribers channel without sign-in, the CDN part still works', async () => {
+  const s = setup({ serverAudio: ENABLED, channels: channelsOf({ mode: 'subscribers' }, false), recording: recordingOf([12, 13, 14]) });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.equal(s.calls.channelRequests, 1);
+  assert.deepEqual(s.calls.recordings, []);
+  assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 150, 'cdn']]);
+  assert.equal(s.calls.players.length, 1);
+});
+
+test('a retried key refresh that succeeds rewrites the urls and schedules the next refresh', async () => {
+  const s = setup({
+    playlistValue: tsPlaylist([[120, 150]]),
+    serverAudio: ENABLED,
+    channels: channelsOf(),
+    recording: (n) => (n === 1 ? recordingOf([12, 13, 14]) : n === 2 ? null : recordingOf([12, 13, 14], { key: 'k3', expires: 3000 })),
+  });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  s.calls.timeouts.find((t) => t.ms === 940_000).fn();
+  await flush();
+  s.calls.timeouts.at(-1).fn();
+  await flush();
+  assert.equal(s.calls.timeouts.at(-1).ms, 2_940_000);
+  s.video.currentTime = 125;
+  s.tick();
+  assert.ok(s.calls.loads[0].range.segments.every((seg) => seg.url.endsWith('?e=3000&k=k3')));
+});
+
+test('the offer reports itself shown once it renders', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: channelsOf() });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  assert.equal(s.calls.offers.length, 1);
+  assert.deepEqual(s.calls.answers, ['shown']);
+});
+
+test('dismissOffer removes the offer without answering, and a late offer is not drawn', async () => {
+  const s = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: channelsOf() });
+  s.answer(owned(muteInfo([[120, 150]])));
+  await s.session.ready;
+  s.session.dismissOffer();
+  assert.equal(s.calls.offers[0].disposed, true);
+  assert.deepEqual(s.calls.answers, ['shown']);
+
+  let release;
+  const late = setup({ playlistValue: tsPlaylist([[120, 150]]), serverAudio: NOT_OFFERED, channels: () => new Promise((resolve) => { release = resolve; }) });
+  late.answer(owned(muteInfo([[120, 150]])));
+  for (let i = 0; i < 10; i++) await flush();
+  late.session.dismissOffer();
+  release(channelsOf());
+  await late.session.ready;
+  assert.equal(late.calls.offers.length, 0);
+});
+
+test('a same-VOD restart keeps the redirect and redirects a range already in the buffer again', async () => {
+  const first = setup({ playlistValue: cdnPlaylist([[120, 150], [300, 330]]) });
+  first.answer(muteInfo([[120, 150], [300, 330]]));
+  await first.session.ready;
+  assert.deepEqual(first.calls.redirects[0].numbers, ['12', '13', '14', '30', '31', '32']);
+  const redirected = first.session.redirected();
+  assert.deepEqual(redirected, ['12', '13', '14', '30', '31', '32']);
+  first.session.dispose({ keepRedirect: true });
+  assert.equal(first.calls.redirectClears, 0);
+
+  const video = fakeVideo({ currentTime: 125, buffered: buffered([[110, 140]]) });
+  const second = setup({ playlistValue: cdnPlaylist([[120, 150], [300, 330]]), video, options: { redirected } });
+  second.answer(muteInfo([[120, 150], [300, 330]]));
+  await second.session.ready;
+  assert.deepEqual(second.calls.redirects[0].numbers, ['12', '13', '14', '30', '31', '32']);
+  assert.ok(second.calls.checks.every((urls) => !urls.some((url) => url.includes('/12-unmuted'))));
+  assert.equal(second.calls.players.length, 0);
+  assert.equal(second.calls.seekbars[0].ranges.length, 2);
+  second.session.dispose();
+  assert.equal(second.calls.redirectClears, 1);
+});
+
+test('a carried range stays redirected even if the player never shows the VOD', async () => {
+  let clock = 0;
+  const video = fakeVideo({ duration: 20420 });
+  const s = setup({ playlistValue: cdnPlaylist([[120, 150], [300, 330]]), video, now: () => clock, options: { redirected: ['12', '13', '14'] } });
+  s.answer(muteInfo([[120, 150], [300, 330]]));
+  for (let i = 0; i < 10; i++) await flush();
+  clock = 60_000;
+  s.calls.timeouts.at(-1).fn();
+  await s.session.ready;
+  assert.deepEqual(s.calls.redirects.map((r) => r.numbers), [['12', '13', '14']]);
+  assert.equal(s.calls.players.length, 1);
+  s.video.currentTime = 290;
+  s.tick();
+  assert.equal(Math.round(s.calls.loads[0].range.start), 300);
+});
+
+test('a carried redirect is cleared when nothing is left to redirect, and on dispose before prepare', async () => {
+  const s = setup({ playlistValue: cdnPlaylist([[300, 330]]), video: fakeVideo({ currentTime: 290, buffered: buffered([[280, 300]]) }), options: { redirected: ['12', '13', '14'] } });
+  s.answer(muteInfo([[300, 330]]));
+  await s.session.ready;
+  assert.equal(s.calls.redirects.length, 0);
+  assert.equal(s.calls.redirectClears, 1);
+  assert.deepEqual(s.session.redirected(), []);
+
+  const early = setup({ options: { redirected: ['12'] } });
+  early.session.dispose();
+  assert.equal(early.calls.redirectClears, 1);
 });

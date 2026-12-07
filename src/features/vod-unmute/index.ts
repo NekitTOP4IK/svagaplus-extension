@@ -2,17 +2,26 @@ import { info } from './log';
 import { parseVodIdFromUrl } from './model';
 import { createRangePlayer } from './player';
 import { renderMutedNotice } from './notice';
+import { renderServerOffer } from './offer';
 import { renderSeekbarRanges } from './seekbar';
-import { startVodSession, type SessionDeps } from './session';
+import { startVodSession, type OfferAnswer, type SessionDeps, type SessionOptions, type VodSession } from './session';
+import type { ServerAudio, ServerChannel } from './server-source';
 import { fetchAudioPlaylist, fetchMuteInfo, probeSegment, segmentsExist } from './twitch-api';
 import type { RedirectRequest } from './redirect';
 
-type Session = { dispose(): void };
+type Session = Partial<Pick<VodSession, 'redirected' | 'dismissOffer'>> & Pick<VodSession, 'dispose'>;
 export type RedirectChannel = {
   install: (request: RedirectRequest) => Promise<boolean>;
   clear: () => void;
 };
-type StartOptions = { startSession?: (vodId: string) => Session; redirect?: RedirectChannel };
+export type ServerSource = {
+  settings(): { enabled: boolean; offered: boolean };
+  channels(): Promise<{ channels: ServerChannel[]; signedIn: boolean } | null>;
+  recording(vodId: string): Promise<ServerAudio | null>;
+  answerOffer(action: OfferAnswer): void;
+};
+type StartSession = (vodId: string, options: SessionOptions) => Session;
+type StartOptions = { startSession?: StartSession; redirect?: RedirectChannel; server?: ServerSource };
 
 const NO_REDIRECT: RedirectChannel = { install: async () => false, clear: () => undefined };
 
@@ -20,8 +29,9 @@ const URL_POLL_MS = 1000;
 
 let watching = false;
 let historyPatched = false;
-let startSession: (vodId: string) => Session = defaultStartSession;
+let startSession: StartSession = defaultStartSession;
 let redirect: RedirectChannel = NO_REDIRECT;
+let server: ServerSource | null = null;
 let currentVodId: string | null = null;
 let currentSession: Session | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -30,7 +40,7 @@ function findVideo(): HTMLVideoElement | null {
   return document.querySelector<HTMLVideoElement>('[data-a-target="video-player"] video') ?? document.querySelector('video');
 }
 
-function defaultStartSession(vodId: string): Session {
+function defaultStartSession(vodId: string, options: SessionOptions): Session {
   const deps: SessionDeps = {
     fetchMuteInfo,
     fetchAudioPlaylist,
@@ -49,20 +59,31 @@ function defaultStartSession(vodId: string): Session {
     now: () => Date.now(),
     document,
     currentVodId: () => parseVodIdFromUrl(location.href),
+    serverAudio: server ? server.settings() : { enabled: false, offered: true },
+    serverChannels: async () => (server ? server.channels() : null),
+    serverRecording: async (id) => (server ? server.recording(id) : null),
+    renderOffer: renderServerOffer,
+    answerOffer: (action) => server?.answerOffer(action),
   };
-  return startVodSession(vodId, deps);
+  return startVodSession(vodId, deps, options);
 }
 
 function sync(): void {
   if (!watching) return;
   const vodId = parseVodIdFromUrl(location.href);
-  if (vodId === currentVodId) return;
-  currentSession?.dispose();
+  if (vodId !== currentVodId) replaceSession(vodId, false);
+}
+
+// При перезапуске той же записи правила подмены остаются: подменённые сегменты уже могли лечь в буфер
+// со звуком, и новая сессия, сочтя их «возможно скачанными», отдала бы их оверлею поверх звука.
+function replaceSession(vodId: string | null, sameVod: boolean): void {
+  const redirected = sameVod ? (currentSession?.redirected?.() ?? []) : [];
+  currentSession?.dispose({ keepRedirect: redirected.length > 0 });
   currentSession = null;
   currentVodId = vodId;
   if (vodId) {
     info('session start', vodId);
-    currentSession = startSession(vodId);
+    currentSession = startSession(vodId, { redirected });
   }
 }
 
@@ -86,9 +107,20 @@ export function startVodUnmuteContent(options: StartOptions = {}): void {
   watching = true;
   startSession = options.startSession ?? defaultStartSession;
   redirect = options.redirect ?? NO_REDIRECT;
+  server = options.server ?? null;
   patchHistory();
   pollTimer = setInterval(sync, URL_POLL_MS);
   sync();
+}
+
+export function restartVodSession(): void {
+  if (!watching) return;
+  const vodId = parseVodIdFromUrl(location.href);
+  replaceSession(vodId, vodId !== null && vodId === currentVodId);
+}
+
+export function dismissServerOffer(): void {
+  currentSession?.dismissOffer?.();
 }
 
 export function stopVodUnmuteContent(): void {

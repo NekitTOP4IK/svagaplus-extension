@@ -8,14 +8,24 @@ global.document = dom.window.document;
 global.history = dom.window.history;
 global.location = dom.window.location;
 
-const { startVodUnmuteContent, stopVodUnmuteContent } = require('../dist-types/features/vod-unmute/index.js');
+const { dismissServerOffer, restartVodSession, startVodUnmuteContent, stopVodUnmuteContent } = require('../dist-types/features/vod-unmute/index.js');
 
 function recorder() {
   const sessions = [];
   return {
     sessions,
-    startSession(vodId) {
-      const session = { vodId, disposed: false, dispose() { session.disposed = true; } };
+    startSession(vodId, options) {
+      const session = {
+        vodId,
+        options,
+        disposed: false,
+        disposeOptions: null,
+        offerDismissed: 0,
+        redirectedNumbers: [],
+        dispose(opts) { session.disposed = true; session.disposeOptions = opts ?? null; },
+        redirected: () => session.redirectedNumbers,
+        dismissOffer() { session.offerDismissed++; },
+      };
       sessions.push(session);
       return session;
     },
@@ -95,4 +105,60 @@ test('the URL poll catches navigation the history patch cannot see', (t) => {
   t.mock.timers.tick(1000);
   assert.deepEqual(r.sessions.map((s) => s.vodId), ['111', '555']);
   assert.equal(r.sessions[0].disposed, true);
+});
+
+test('restartVodSession on the same VOD disposes the old session and starts a new one', () => {
+  const r = recorder();
+  startVodUnmuteContent(r);
+  restartVodSession();
+  assert.equal(r.sessions.length, 2);
+  assert.equal(r.sessions[0].disposed, true);
+  assert.equal(r.sessions[1].disposed, false);
+  assert.deepEqual(r.sessions.map((s) => s.vodId), ['111', '111']);
+});
+
+test('restartVodSession off a VOD page starts nothing', () => {
+  const r = recorder();
+  go('/olesha');
+  startVodUnmuteContent(r);
+  restartVodSession();
+  assert.equal(r.sessions.length, 0);
+});
+
+test('a same-VOD restart keeps the redirect and hands its numbers to the new session', () => {
+  const r = recorder();
+  startVodUnmuteContent(r);
+  r.sessions[0].redirectedNumbers = ['12', '13'];
+  restartVodSession();
+  assert.deepEqual(r.sessions[0].disposeOptions, { keepRedirect: true });
+  assert.deepEqual(r.sessions[1].options, { redirected: ['12', '13'] });
+});
+
+test('navigation to another VOD clears the redirect and carries nothing', () => {
+  const r = recorder();
+  startVodUnmuteContent(r);
+  r.sessions[0].redirectedNumbers = ['12', '13'];
+  go('/videos/222');
+  assert.deepEqual(r.sessions[0].disposeOptions, { keepRedirect: false });
+  assert.deepEqual(r.sessions[1].options, { redirected: [] });
+});
+
+test('a restart after the URL moved to another VOD carries nothing', () => {
+  const r = recorder();
+  startVodUnmuteContent(r);
+  r.sessions[0].redirectedNumbers = ['12'];
+  dom.window.History.prototype.pushState.call(history, {}, '', '/videos/666');
+  restartVodSession();
+  assert.deepEqual(r.sessions[0].disposeOptions, { keepRedirect: false });
+  assert.deepEqual(r.sessions[1].options, { redirected: [] });
+  assert.equal(r.sessions[1].vodId, '666');
+});
+
+test('dismissServerOffer reaches the running session only', () => {
+  const r = recorder();
+  dismissServerOffer();
+  startVodUnmuteContent(r);
+  dismissServerOffer();
+  assert.equal(r.sessions[0].offerDismissed, 1);
+  assert.equal(r.sessions.length, 1);
 });

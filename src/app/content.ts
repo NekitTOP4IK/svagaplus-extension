@@ -4,7 +4,8 @@ import { inspectViewer, refreshCurrentChannel, startTributeBadgesContent } from 
 import { startSocialRatingContent } from '../features/social-rating';
 import { startChatNotices } from '../features/banners';
 import { startBannerStream } from '../features/banners/stream';
-import { startVodUnmuteContent, stopVodUnmuteContent, type RedirectChannel } from '../features/vod-unmute';
+import { dismissServerOffer, restartVodSession, startVodUnmuteContent, stopVodUnmuteContent, type RedirectChannel, type ServerSource } from '../features/vod-unmute';
+import type { ServerAudio, ServerChannel } from '../features/vod-unmute/server-source';
 import { startDevtoolsContent } from '../devtools/seam';
 
 let socialRatingStarted = false;
@@ -38,13 +39,54 @@ const vodRedirect: RedirectChannel = {
   },
 };
 
+let serverSettings = { enabled: false, offered: false };
+let vodUnmuteActive = false;
+
+function ask(message: unknown): Promise<Record<string, unknown> | null> {
+  return browser.runtime
+    .sendMessage(message)
+    .then((response: unknown) => {
+      const reply = response as Record<string, unknown> | undefined;
+      return reply && reply.ok === true ? reply : null;
+    })
+    .catch(() => null);
+}
+
+const vodServer: ServerSource = {
+  settings: () => ({ ...serverSettings }),
+  channels: async () => {
+    const reply = await ask({ type: 'vodUnmute:serverChannels' });
+    if (!reply) return null;
+    return { channels: reply.channels as ServerChannel[], signedIn: reply.signedIn === true };
+  },
+  recording: async (vodId) => {
+    const reply = await ask({ type: 'vodUnmute:serverRecording', vodId });
+    return (reply?.audio as ServerAudio | null | undefined) ?? null;
+  },
+  answerOffer: (action) => {
+    if (action === 'shown') serverSettings.offered = true;
+    void ask({ type: 'vodUnmute:serverOffer', action });
+  },
+};
+
+function applyServerSettings(settings: { vodServerAudioEnabled?: boolean; vodServerAudioOffered?: boolean } | undefined): void {
+  if (!settings) return;
+  const wasEnabled = serverSettings.enabled;
+  if (typeof settings.vodServerAudioEnabled === 'boolean') serverSettings.enabled = settings.vodServerAudioEnabled;
+  if (typeof settings.vodServerAudioOffered === 'boolean') serverSettings.offered = settings.vodServerAudioOffered;
+  // Не по переходу false → true: своё «показано» эта вкладка уже записала локально, без рассылки.
+  if (settings.vodServerAudioOffered === true) dismissServerOffer();
+  if (serverSettings.enabled !== wasEnabled && vodUnmuteActive) restartVodSession();
+}
+
 function applyVodUnmute(enabled: boolean): void {
+  vodUnmuteActive = enabled;
   if (!enabled) {
     stopVodUnmuteContent();
     return;
   }
   try {
-    startVodUnmuteContent({ redirect: vodRedirect });
+    startVodUnmuteContent({ redirect: vodRedirect, server: vodServer });
   } catch (error) {
     console.warn('[Svaga+ vod-unmute]', 'start failed', error);
   }
@@ -74,6 +116,7 @@ startSafely(startTributeBadgesContent);
 
 getExtensionSettings()
   .then((settings) => {
+    serverSettings = { enabled: settings.vodServerAudioEnabled, offered: settings.vodServerAudioOffered };
     maybeStartSocialRating(settings.socialRatingEnabled);
     applyVodUnmute(settings.vodUnmuteEnabled);
   })
@@ -82,8 +125,13 @@ getExtensionSettings()
 browser.runtime.onMessage.addListener((message: unknown) => {
   if (!message || typeof message !== 'object') return undefined;
   if ((message as { type?: string }).type !== 'settings:changed') return undefined;
-  const settings = (message as { settings?: { socialRatingEnabled?: boolean; vodUnmuteEnabled?: boolean } }).settings;
+  const settings = (
+    message as {
+      settings?: { socialRatingEnabled?: boolean; vodUnmuteEnabled?: boolean; vodServerAudioEnabled?: boolean; vodServerAudioOffered?: boolean };
+    }
+  ).settings;
   if (settings?.socialRatingEnabled) maybeStartSocialRating(true);
+  applyServerSettings(settings);
   if (typeof settings?.vodUnmuteEnabled === 'boolean') applyVodUnmute(settings.vodUnmuteEnabled);
   return undefined;
 });

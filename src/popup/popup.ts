@@ -51,6 +51,8 @@ const DEFAULT_SETTINGS: ExtensionSettings = {
   socialRatingEnabled: true,
   customNicknamesEnabled: true,
   vodUnmuteEnabled: true,
+  vodServerAudioEnabled: false,
+  vodServerAudioOffered: false,
 };
 
 const state: PopupState = {
@@ -178,6 +180,7 @@ function render(): void {
   const socialRatingToggle = $('socialRatingToggle') as HTMLInputElement | null;
   const customNicknamesToggle = $('customNicknamesToggle') as HTMLInputElement | null;
   const vodUnmuteToggle = $('vodUnmuteToggle') as HTMLInputElement | null;
+  const vodServerAudioToggle = $('vodServerAudioToggle') as HTMLInputElement | null;
   if (primary) primary.disabled = view.busy;
   if (secondary) secondary.disabled = view.busy;
   if (socialRatingToggle) {
@@ -191,6 +194,10 @@ function render(): void {
   if (vodUnmuteToggle) {
     vodUnmuteToggle.disabled = view.busy;
     vodUnmuteToggle.checked = view.vodUnmuteEnabled;
+  }
+  if (vodServerAudioToggle) {
+    vodServerAudioToggle.disabled = view.busy;
+    vodServerAudioToggle.checked = view.vodServerAudioEnabled;
   }
 
   if (view.accountView === 'connected') {
@@ -545,6 +552,11 @@ function bindEvents(): void {
   const vodUnmuteToggle = $('vodUnmuteToggle') as HTMLInputElement | null;
   vodUnmuteToggle?.addEventListener('change', () => {
     void onToggleChange(vodUnmuteToggle, 'vodUnmuteEnabled');
+  });
+
+  const vodServerAudioToggle = $('vodServerAudioToggle') as HTMLInputElement | null;
+  vodServerAudioToggle?.addEventListener('change', () => {
+    void onToggleChange(vodServerAudioToggle, 'vodServerAudioEnabled');
   });
 }
 

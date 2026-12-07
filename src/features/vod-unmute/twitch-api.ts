@@ -51,7 +51,7 @@ async function fetchText(url: string): Promise<string | null> {
 
 export async function fetchMuteInfo(vodId: string): Promise<MuteInfo | null> {
   const response = await gql(
-    'query($id:ID!){video(id:$id){lengthSeconds muteInfo{mutedSegmentConnection{nodes{offset duration}}}}}',
+    'query($id:ID!){video(id:$id){lengthSeconds owner{login} muteInfo{mutedSegmentConnection{nodes{offset duration}}}}}',
     { id: vodId },
   );
   return parseMuteInfo(response);

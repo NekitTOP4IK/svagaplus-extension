@@ -22,6 +22,8 @@ test('custom nickname setting defaults on and persists independently', async () 
     socialRatingEnabled: true,
     customNicknamesEnabled: true,
     vodUnmuteEnabled: true,
+    vodServerAudioEnabled: false,
+    vodServerAudioOffered: false,
   });
 
   storedSettings = { socialRatingEnabled: false };
@@ -29,6 +31,8 @@ test('custom nickname setting defaults on and persists independently', async () 
     socialRatingEnabled: false,
     customNicknamesEnabled: true,
     vodUnmuteEnabled: true,
+    vodServerAudioEnabled: false,
+    vodServerAudioOffered: false,
   });
 
   const saved = await setExtensionSettings({ customNicknamesEnabled: false });
@@ -36,6 +40,8 @@ test('custom nickname setting defaults on and persists independently', async () 
     socialRatingEnabled: false,
     customNicknamesEnabled: false,
     vodUnmuteEnabled: true,
+    vodServerAudioEnabled: false,
+    vodServerAudioOffered: false,
   });
   assert.deepEqual(storedSettings, saved);
 });
@@ -52,6 +58,35 @@ test('VOD unmute setting defaults on and persists without touching the others', 
     socialRatingEnabled: false,
     customNicknamesEnabled: true,
     vodUnmuteEnabled: false,
+    vodServerAudioEnabled: false,
+    vodServerAudioOffered: false,
   });
   assert.deepEqual(storedSettings, saved);
+});
+
+test('server audio settings default off and persist without touching the others', async () => {
+  storedSettings = undefined;
+  const defaults = await getExtensionSettings();
+  assert.equal(defaults.vodServerAudioEnabled, false);
+  assert.equal(defaults.vodServerAudioOffered, false);
+
+  storedSettings = { vodServerAudioEnabled: 'yes', vodServerAudioOffered: 1 };
+  const invalid = await getExtensionSettings();
+  assert.equal(invalid.vodServerAudioEnabled, false);
+  assert.equal(invalid.vodServerAudioOffered, false);
+
+  storedSettings = undefined;
+  const saved = await setExtensionSettings({ vodServerAudioEnabled: true });
+  assert.deepEqual(saved, {
+    socialRatingEnabled: true,
+    customNicknamesEnabled: true,
+    vodUnmuteEnabled: true,
+    vodServerAudioEnabled: true,
+    vodServerAudioOffered: false,
+  });
+  assert.deepEqual(storedSettings, saved);
+
+  const offered = await setExtensionSettings({ vodServerAudioOffered: true });
+  assert.equal(offered.vodServerAudioEnabled, true);
+  assert.equal(offered.vodServerAudioOffered, true);
 });

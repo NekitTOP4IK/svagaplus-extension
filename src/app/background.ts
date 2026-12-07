@@ -976,7 +976,7 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
   if (sender.id && sender.id !== browser.runtime.id) return undefined;
   if (!message || typeof message !== 'object' || typeof (message as { type?: unknown }).type !== 'string') return undefined;
 
-  const vodUnmute = handleVodUnmuteMessage((message as { type: string }).type, message, sender);
+  const vodUnmute = handleVodUnmuteMessage((message as { type: string }).type, message, sender, { broadcastSettingsChanged });
   if (vodUnmute) return vodUnmute;
 
   switch ((message as { type: string }).type) {
@@ -1013,6 +1013,15 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
         if (typeof patch.vodUnmuteEnabled !== 'boolean') return badRequest();
         nextPatch.vodUnmuteEnabled = patch.vodUnmuteEnabled;
       }
+      if ('vodServerAudioEnabled' in patch) {
+        if (typeof patch.vodServerAudioEnabled !== 'boolean') return badRequest();
+        nextPatch.vodServerAudioEnabled = patch.vodServerAudioEnabled;
+      }
+      if ('vodServerAudioOffered' in patch) {
+        if (typeof patch.vodServerAudioOffered !== 'boolean') return badRequest();
+        nextPatch.vodServerAudioOffered = patch.vodServerAudioOffered;
+      }
+      if ('vodServerAudioEnabled' in nextPatch) nextPatch.vodServerAudioOffered = true;
 
       return setExtensionSettings(nextPatch).then(async (settings) => {
         await broadcastSettingsChanged(settings);

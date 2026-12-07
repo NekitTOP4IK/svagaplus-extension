@@ -1,5 +1,5 @@
 export type MuteRange = { offset: number; duration: number };
-export type MuteInfo = { lengthSeconds: number; ranges: MuteRange[] };
+export type MuteInfo = { lengthSeconds: number; ranges: MuteRange[]; owner: string | null };
 export type PlaylistSegment = { name: string; start: number; duration: number; muted: boolean };
 export type AudioPlaylist = { baseUrl: string; initUri: string | null; segments: PlaylistSegment[]; renditions: string[] };
 export type RestoreSegment = { url: string; start: number; duration: number };
@@ -10,7 +10,7 @@ export type RestoreRange = {
   playFrom: number;
   leadIn: boolean;
   timeBase: number | null;
-  source: 'cdn';
+  source: 'cdn' | 'server';
   initUrl: string;
   segments: RestoreSegment[];
 };
@@ -46,7 +46,8 @@ export function parseMuteInfo(response: unknown): MuteInfo | null {
   const ranges = nodes
     .filter((node): node is MuteRange => isRecord(node) && isFiniteNumber(node.offset) && isFiniteNumber(node.duration) && node.duration > 0)
     .map(({ offset, duration }) => ({ offset, duration }));
-  return { lengthSeconds: video.lengthSeconds, ranges };
+  const owner = isRecord(video.owner) && typeof video.owner.login === 'string' && video.owner.login ? video.owner.login : null;
+  return { lengthSeconds: video.lengthSeconds, ranges, owner };
 }
 
 function lines(text: string): string[] {

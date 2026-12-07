@@ -1,4 +1,4 @@
-export type SeekbarRange = { start: number; end: number; source: 'cdn' };
+export type SeekbarRange = { start: number; end: number; source: 'cdn' | 'server' };
 
 const BAR_SELECTOR = '[data-a-target="player-seekbar"] .seekbar-bar';
 const RANGE_CLASS = 'svp-vod-range';
