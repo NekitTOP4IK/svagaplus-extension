@@ -19,7 +19,6 @@ export type RedirectManager = {
 export function createRedirectManager(api: RedirectApi): RedirectManager {
   let queue: Promise<unknown> = Promise.resolve();
 
-  // Номера правил выдаются по текущему списку, поэтому параллельные вызовы раздали бы одинаковые id.
   function serial<T>(task: () => Promise<T>): Promise<T> {
     const next = queue.then(task, task);
     queue = next.catch(() => undefined);
@@ -50,7 +49,6 @@ export function createRedirectManager(api: RedirectApi): RedirectManager {
       return serial(async () => {
         try {
           const { own, maxId } = await tabRuleIds(tabId);
-          // Иначе правила прошлой страницы этой вкладки подменят сегменты, а оверлей сыграет поверх них.
           const refuse = async (reason: string): Promise<InstallResult> => {
             if (own.length) await api.updateSessionRules({ removeRuleIds: own });
             return { ok: false, reason };
@@ -73,7 +71,6 @@ export function createRedirectManager(api: RedirectApi): RedirectManager {
           const { own } = await tabRuleIds(tabId);
           if (own.length) await api.updateSessionRules({ removeRuleIds: own });
         } catch {
-          /* правила сессии всё равно исчезнут с закрытием браузера */
         }
       });
     },

@@ -7,7 +7,6 @@ function percent(value: number): string {
   return `${value * 100}%`;
 }
 
-// Ползунок Twitch рисует последним ребёнком шкалы и без класса seekbar-segment.
 function findThumb(bar: Element): Element | null {
   const last = bar.lastElementChild;
   if (!last || last.classList.contains('seekbar-segment') || last.classList.contains(RANGE_CLASS)) return null;

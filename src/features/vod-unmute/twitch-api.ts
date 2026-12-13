@@ -1,4 +1,5 @@
 import { warn } from './log';
+import { cacheKey, segmentCache } from './segment-cache';
 import {
   parseDecodeTime,
   parseMediaPlaylist,
@@ -11,7 +12,6 @@ import {
 } from './model';
 
 const GQL_URL = 'https://gql.twitch.tv/gql';
-// Публичный Client-ID веб-плеера Twitch: с ним GQL отдаёт muteInfo и токен воспроизведения анонимно.
 const TWITCH_WEB_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
 const TIMEOUT_MS = 10_000;
 const SEGMENT_HEAD_BYTES = 4096;
@@ -104,12 +104,19 @@ async function fetchBytes(url: string, limit?: number): Promise<Uint8Array | nul
 const timescales = new Map<string, Promise<number | null>>();
 
 function timescaleOf(initUrl: string): Promise<number | null> {
-  let pending = timescales.get(initUrl);
+  const key = cacheKey(initUrl);
+  let pending = timescales.get(key);
   if (!pending) {
-    pending = fetchBytes(initUrl).then((bytes) => (bytes ? parseTimescale(bytes) : null));
-    timescales.set(initUrl, pending);
+    pending = segmentCache
+      .get(initUrl, AbortSignal.timeout(TIMEOUT_MS))
+      .then((data) => parseTimescale(new Uint8Array(data)))
+      .catch((error: unknown) => {
+        warn('init check failed', initUrl, error);
+        return null;
+      });
+    timescales.set(key, pending);
     void pending.then((value) => {
-      if (value === null) timescales.delete(initUrl);
+      if (value === null) timescales.delete(key);
     });
   }
   return pending;
@@ -130,8 +137,22 @@ export async function segmentsExist(urls: string[]): Promise<boolean> {
   return ok && urls.length > 0;
 }
 
-// null — сегмент недоступен; time: null — доступен, но время начала прочитать не вышло.
-export async function probeSegment(initUrl: string, url: string): Promise<{ time: number | null } | null> {
+const probes = new Map<string, Promise<{ time: number | null } | null>>();
+
+export function probeSegment(initUrl: string, url: string): Promise<{ time: number | null } | null> {
+  const key = `${cacheKey(initUrl)} ${cacheKey(url)}`;
+  let pending = probes.get(key);
+  if (!pending) {
+    pending = readSegmentStart(initUrl, url);
+    probes.set(key, pending);
+    void pending.then((value) => {
+      if (value?.time == null) probes.delete(key);
+    });
+  }
+  return pending;
+}
+
+async function readSegmentStart(initUrl: string, url: string): Promise<{ time: number | null } | null> {
   const [timescale, head] = await Promise.all([timescaleOf(initUrl), fetchBytes(url, SEGMENT_HEAD_BYTES)]);
   if (!head) return null;
   const decodeTime = parseDecodeTime(head);

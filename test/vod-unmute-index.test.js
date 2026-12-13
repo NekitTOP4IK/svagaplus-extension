@@ -36,8 +36,13 @@ function go(path) {
   history.pushState({}, '', path);
 }
 
+function showHero(href) {
+  document.body.innerHTML = `<div class="home-offline-hero"><h2>Посмотрите <a href="${href}">трансляцию</a></h2></div>`;
+}
+
 test.afterEach(() => {
   stopVodUnmuteContent();
+  document.body.innerHTML = '';
   history.replaceState({}, '', '/videos/111');
 });
 
@@ -161,4 +166,52 @@ test('dismissServerOffer reaches the running session only', () => {
   dismissServerOffer();
   assert.equal(r.sessions[0].offerDismissed, 1);
   assert.equal(r.sessions.length, 1);
+});
+
+test('the channel home page plays the VOD its hero links to', () => {
+  const r = recorder();
+  go('/olesha');
+  showHero('/videos/777');
+  startVodUnmuteContent(r);
+  assert.deepEqual(r.sessions.map((s) => s.vodId), ['777']);
+});
+
+test('the URL wins over a hero left on the page', () => {
+  const r = recorder();
+  showHero('/videos/777');
+  startVodUnmuteContent(r);
+  assert.deepEqual(r.sessions.map((s) => s.vodId), ['111']);
+});
+
+test('the URL poll follows the hero to another VOD and away from VODs', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const r = recorder();
+  go('/olesha');
+  showHero('/videos/777');
+  startVodUnmuteContent(r);
+  showHero('/videos/888');
+  t.mock.timers.tick(1000);
+  assert.deepEqual(r.sessions.map((s) => s.vodId), ['777', '888']);
+  showHero('/clip/SomeClip');
+  t.mock.timers.tick(1000);
+  assert.equal(r.sessions.length, 2);
+  assert.equal(r.sessions[1].disposed, true);
+});
+
+test('restartVodSession on the channel home page restarts the hero VOD', () => {
+  const r = recorder();
+  go('/olesha');
+  showHero('/videos/777');
+  startVodUnmuteContent(r);
+  restartVodSession();
+  assert.deepEqual(r.sessions.map((s) => s.vodId), ['777', '777']);
+  assert.equal(r.sessions[0].disposed, true);
+});
+
+test('a VOD link outside the hero is not the playing VOD', () => {
+  const r = recorder();
+  go('/olesha');
+  document.body.innerHTML = '<a href="/videos/999">past broadcast</a>';
+  startVodUnmuteContent(r);
+  assert.equal(r.sessions.length, 0);
 });

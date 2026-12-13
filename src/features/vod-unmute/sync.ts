@@ -3,7 +3,6 @@ export const CORRECTION_LIMIT = 3;
 export const CORRECTION_WINDOW_MS = 10_000;
 export const USER_SEEK_SEC = 1;
 export const WARMUP_SEC = 2;
-// Таймер срабатывает на миллисекунды позже нужного: лучше включиться чуть раньше, чем оставить дыру.
 export const AUDIBLE_EARLY_SEC = 0.002;
 const ALIGN_SEC = 0.005;
 const NUDGE_HORIZON_SEC = 0.5;
@@ -75,7 +74,6 @@ export function decideSync(
 
   const audible = activeRange !== null && t >= ranges[activeRange].start - AUDIBLE_EARLY_SEC;
   let playbackRate = video.playbackRate;
-  // Пока звук не слышен, расхождение убирается скоростью: перемотка снова дала бы холодный старт.
   const drift = audio.currentTime - t;
   if (activeRange !== null && !audible && seekTo === null && Math.abs(drift) > ALIGN_SEC) {
     playbackRate *= 1 - Math.min(MAX_NUDGE, Math.max(-MAX_NUDGE, drift / NUDGE_HORIZON_SEC));

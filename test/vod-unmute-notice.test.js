@@ -67,7 +67,7 @@ test('update changes the text and dispose brings the Twitch text back', async ()
 });
 
 test('the notice text names the Svaga+ server when some audio comes from it', () => {
-  assert.match(mutedNoticeText(2, 3, true), /голубым — с сервера Свага\+/);
+  assert.match(mutedNoticeText(2, 3, true), /или голубым, если звук получен с сервера СВАГА\+\)/);
   assert.match(mutedNoticeText(2, 3, true), /^попробует вернуть звук в 2 из 3 заглушённых фрагментов/);
   assert.doesNotMatch(mutedNoticeText(2, 3, false), /Свага\+/);
 });

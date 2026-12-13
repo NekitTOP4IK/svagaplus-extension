@@ -1,6 +1,7 @@
 import { CONTENT_SELECTOR } from './notice';
 
 const OFFER_CLASS = 'svp-server-offer';
+const HOST_CLASS = 'svp-server-offer-host';
 const QUESTION = 'Включить звук с сервера Свага+?';
 
 export type ServerOfferHandlers = { onShown(): void; onEnable(): void; onDismiss(): void };
@@ -8,6 +9,7 @@ export type ServerOfferHandlers = { onShown(): void; onEnable(): void; onDismiss
 export function renderServerOffer(doc: Document, handlers: ServerOfferHandlers): { dispose(): void } {
   let disposed = false;
   let shown = false;
+  let host: Element | null = null;
 
   function button(text: string, modifier: string, onClick: () => void): HTMLButtonElement {
     const element = doc.createElement('button');
@@ -33,6 +35,9 @@ export function renderServerOffer(doc: Document, handlers: ServerOfferHandlers):
     if (disposed) return;
     const content = doc.querySelector(CONTENT_SELECTOR);
     if (!content || row.parentElement === content) return;
+    host?.classList.remove(HOST_CLASS);
+    host = content;
+    content.classList.add(HOST_CLASS);
     content.append(row);
     if (shown) return;
     shown = true;
@@ -49,6 +54,8 @@ export function renderServerOffer(doc: Document, handlers: ServerOfferHandlers):
       disposed = true;
       observer.disconnect();
       row.remove();
+      host?.classList.remove(HOST_CLASS);
+      host = null;
     },
   };
 }

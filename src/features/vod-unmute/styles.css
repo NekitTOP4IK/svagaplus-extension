@@ -17,7 +17,6 @@
   display: none !important;
 }
 
-/* Полоска на самой плашке Twitch: у неё свой отступ 4px, и рамка абзаца внутри отходила бы от края. */
 .svp-muted-notice-host {
   box-shadow: inset 3px 0 0 rgba(74, 222, 128, 0.9);
 }
@@ -30,7 +29,12 @@
   color: rgb(74, 222, 128);
 }
 
+.svp-server-offer-host {
+  flex-wrap: wrap;
+}
+
 .svp-server-offer {
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

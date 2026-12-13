@@ -3,7 +3,6 @@ export type MuteInfo = { lengthSeconds: number; ranges: MuteRange[]; owner: stri
 export type PlaylistSegment = { name: string; start: number; duration: number; muted: boolean };
 export type AudioPlaylist = { baseUrl: string; initUri: string | null; segments: PlaylistSegment[]; renditions: string[] };
 export type RestoreSegment = { url: string; start: number; duration: number };
-// timeBase — метка времени, которую плеер Twitch считает нулём записи; null, если её не удалось узнать.
 export type RestoreRange = {
   start: number;
   end: number;
@@ -113,7 +112,6 @@ export function buildCdnRanges(playlist: AudioPlaylist, mute: MuteRange[]): Rest
     const muted = playlist.segments
       .slice(first)
       .filter((segment) => segment.muted && segment.start < end && segment.start + segment.duration > offset);
-    // Предыдущий сегмент играется без звука, пока прогревается аудиоконвейер браузера: холодный play() молчит ~0,3 с.
     const lead = first > 0 ? [playlist.segments[first - 1]] : [];
     const segments = [...lead, ...muted].map(toRestore);
     const last = segments[segments.length - 1];
@@ -148,7 +146,6 @@ function findBox(bytes: Uint8Array, path: string[], from = 0, to = bytes.length)
     }
     if (size < header) return null;
     const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
-    // Скачиваем только начало сегмента, поэтому mdat и сам moof могут быть обрезаны.
     const end = Math.min(offset + size, to);
     if (type === path[0]) {
       return path.length === 1 ? { start: offset + header, end } : findBox(bytes, path.slice(1), offset + header, end);

@@ -8,14 +8,10 @@ export type RedirectRule = {
   condition: { regexFilter: string; resourceTypes: Array<'xmlhttprequest' | 'media' | 'other'>; tabIds: number[] };
 };
 
-// Chrome отклоняет regex-правило, если оно после компиляции занимает больше ~2 КБ, поэтому номеров в правиле
-// столько, сколько пропустит isRegexSupported, а от пути записи берётся только начальный хеш.
 export const NUMBERS_PER_RULE_STEPS = [8, 4, 2, 1];
 const PATH_TOKEN_LENGTH = 20;
 const MAX_NUMBERS = 5000;
-// Плеер мог уже запросить сегмент сразу за буфером: сегменты Twitch длятся 10 с.
 const LOOKAHEAD_SEC = 12;
-// Встав на позицию, плеер Twitch за секунду набирает ~40 с вперёд, и буфер в снимке отстаёт от запросов.
 const START_AHEAD_SEC = 50;
 
 const HOST_RE = /^[a-z0-9.-]+$/i;
@@ -54,7 +50,6 @@ export function isRedirectRequest(value: unknown): value is RedirectRequest {
   );
 }
 
-// Путь рендиции сохраняется: в сегменте лежат её видео и её init, на другую рендицию подменять нельзя.
 export function buildRedirectRules(
   request: RedirectRequest,
   tabId: number,
@@ -79,7 +74,6 @@ export function buildRedirectRules(
   return rules;
 }
 
-// 403 на подменённом сегменте роняет плеер Twitch целиком, поэтому каждая рендиция проверяется заранее.
 export function segmentCheckUrls(
   range: { leadIn: boolean; segments: Array<{ url: string }> },
   location: CdnLocation,

@@ -29,7 +29,6 @@ export function renderMutedNotice(doc: Document, text: string): MutedNotice {
     target.replaceChildren(brand, ` ${current}`);
   }
 
-  // Свой абзац рядом с текстом Twitch, а не правка их текста: React перерисует свой узел и затрёт подмену.
   function ensure(): void {
     if (disposed) return;
     const content = doc.querySelector(CONTENT_SELECTOR);
@@ -68,7 +67,7 @@ export function renderMutedNotice(doc: Document, text: string): MutedNotice {
 export function mutedNoticeText(restored: number, total: number, fromServer: boolean): string {
   const where = restored >= total ? 'в заглушённых фрагментах' : `в ${restored} из ${total} заглушённых фрагментов`;
   const marks = fromServer
-    ? 'Размученные сегменты помечены на таймлайне: зелёным — с серверов Twitch, голубым — с сервера Свага+.'
+    ? 'Размученные сегменты помечены на таймлайне зелёным (или голубым, если звук получен с сервера СВАГА+).'
     : 'Размученные сегменты помечены зелёным на таймлайне.';
   return `попробует вернуть звук ${where} (если конечно мы их найдём на серверах). ${marks}`;
 }

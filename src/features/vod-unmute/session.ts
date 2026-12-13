@@ -16,7 +16,6 @@ const KEY_REFRESH_LEAD_SEC = 60;
 const MIN_KEY_REFRESH_MS = 60_000;
 const KEY_RETRY_MS = 60_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
-// Ни mute, ни ровно 0: при выходе из тишины Chrome заново открывает вывод звука и перескакивает вперёд на ~40 мс.
 const WARMUP_VOLUME = 0.0001;
 
 const SETTLE_TIMEOUT_MS = 15_000;
@@ -102,6 +101,7 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
   let keyTimer: unknown = null;
   let offer: { dispose(): void } | null = null;
   let offerClosed = false;
+  let audibleIndex: number | null = null;
 
   const usable = (index: number): boolean => !sync.disabled.includes(index);
 
@@ -124,7 +124,6 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
     boundaryTimer = null;
   }
 
-  // Шаг тика 250 мс: без отдельного таймера звук включался бы с опозданием до четверти секунды.
   function scheduleBoundary(delayMs: number): void {
     cancelBoundary();
     boundaryTimer = deps.setTimeout(() => {
@@ -160,7 +159,6 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
     if (!video) return;
     const current = player;
     const element = current.element;
-    // Twitch переиспользует тот же <video> после SPA-перехода, а смену адреса мы видим с задержкой.
     if (deps.currentVodId() !== vodId) {
       if (!element.paused) element.pause();
       return;
@@ -190,6 +188,22 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
       deps.now(),
     );
     sync = state;
+    const nowAudible = action.audible ? action.activeRange : null;
+    if (nowAudible !== audibleIndex) {
+      audibleIndex = nowAudible;
+      if (nowAudible !== null) {
+        info('boundary', nowAudible, {
+          video: time.toFixed(3),
+          audio: element.currentTime.toFixed(3),
+          ready: element.readyState,
+          paused: element.paused,
+          loaded: current.loaded === ranges[nowAudible],
+        });
+      }
+    }
+    if (action.seekTo !== null && action.activeRange !== null) {
+      info('resync', action.activeRange, { video: time.toFixed(3), audio: element.currentTime.toFixed(3), audible: action.audible });
+    }
     if (sync.disabled.length !== before) refreshSeekbar();
 
     element.muted = false;
@@ -197,7 +211,10 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
     const index = action.activeRange;
     if (index === null || current.loaded !== ranges[index]) {
       cancelBoundary();
-      if (!element.paused) element.pause();
+      if (!element.paused) {
+        if (audibleIndex !== null) info('overlay pause', index === null ? 'no range' : 'not loaded', time.toFixed(3));
+        element.pause();
+      }
       return;
     }
     const untilStartMs = ((ranges[index].start - AUDIBLE_EARLY_SEC - time) / action.playbackRate) * 1000;
@@ -207,6 +224,7 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
     if (action.play && element.paused) {
       element.play().catch((error: unknown) => warn('play rejected', error));
     } else if (!action.play && !element.paused) {
+      info('overlay pause', video.paused ? 'video paused' : 'video waiting', time.toFixed(3), 'video ready', video.readyState);
       element.pause();
     }
   }
@@ -230,7 +248,7 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
     if (disposed) return;
     const timeBase = base?.time ?? null;
     if (playlist.initUri && timeBase === null) warn('no time base, using playlist times', vodId);
-    if (!playlist.initUri) info('TS playlist, Twitch CDN has no originals', vodId);
+    if (!playlist.initUri) info('TS playlist', vodId);
     const cdn = withProbedStarts(candidates, probes, timeBase);
     const covered = new Set(cdn.flatMap((range) => range.segments.slice(range.leadIn ? 1 : 0).flatMap(({ url }) => numberOfUrl(url) ?? [])));
     const [redirected, server] = await Promise.all([
@@ -250,24 +268,50 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
     notice = deps.renderNotice(deps.document, noticeText(shown));
     if (!ranges.length) return;
     player = deps.createPlayer();
+    const element = player.element;
+    ['waiting', 'stalled', 'playing'].forEach((name) =>
+      element.addEventListener?.(name, () => {
+        if (audibleIndex !== null) info('overlay', name, element.currentTime.toFixed(3), 'ready', element.readyState);
+      }),
+    );
     timer = deps.setInterval(tick, TICK_MS);
   }
 
   async function serverSource(mute: MuteInfo, playlist: AudioPlaylist, covered: ReadonlySet<number>, timeBase: number | null): Promise<RestoreRange[]> {
     const { enabled, offered } = deps.serverAudio;
     const login = mute.owner?.toLowerCase();
-    if (!login || (!enabled && offered)) return [];
-    const list = await deps.serverChannels();
-    if (disposed || !list) return [];
-    const channel = list.channels.find((item) => item.login.toLowerCase() === login);
-    if (!channel) return [];
-    if (!enabled) {
-      if (shouldOffer(channel, list.signedIn, playlist, covered)) showOffer();
+    if (!login) return [];
+    if (!enabled && offered) {
+      info('server audio off');
       return [];
     }
-    if (!mayHaveAccess(channel, list.signedIn)) return [];
+    const list = await deps.serverChannels();
+    if (disposed) return [];
+    if (!list) {
+      warn('server channels unavailable');
+      return [];
+    }
+    const channel = list.channels.find((item) => item.login.toLowerCase() === login);
+    if (!channel) {
+      info('server: channel not connected', login);
+      return [];
+    }
+    if (!enabled) {
+      const offering = shouldOffer(channel, list.signedIn, playlist, covered);
+      info('server offer', offering ? 'queued' : 'skipped', vodId);
+      if (offering) showOffer();
+      return [];
+    }
+    if (!mayHaveAccess(channel, list.signedIn)) {
+      info('server: no access', login);
+      return [];
+    }
     const audio = await deps.serverRecording(vodId);
-    if (disposed || !audio) return [];
+    if (disposed) return [];
+    if (!audio) {
+      info('server: no recording', vodId);
+      return [];
+    }
     const serverBase = audio.timeBase ?? timeBase;
     const candidates = buildServerRanges(playlist, audio, covered, serverBase);
     const probes = await Promise.all(candidates.map((range) => deps.probeSegment(range.initUrl, firstRestored(range))));
@@ -298,7 +342,10 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
       deps.answerOffer(action);
     };
     offer = deps.renderOffer(deps.document, {
-      onShown: () => deps.answerOffer('shown'),
+      onShown: () => {
+        info('server offer on the Twitch plate', vodId);
+        deps.answerOffer('shown');
+      },
       onEnable: () => answer('enable'),
       onDismiss: () => answer('dismiss'),
     });
@@ -333,9 +380,6 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
     scheduleKeyRefresh(audio.expires);
   }
 
-  // После SPA-перехода Twitch переиспользует <video>: около полсекунды там ещё прошлая запись, потом плеер
-  // без позиции. Снимок буфера в это время не говорит, какие сегменты плеер уже скачал, например у места,
-  // с которого Twitch продолжает просмотр.
   function playerSettled(lengthSeconds: number): Promise<boolean> {
     const startedAt = deps.now();
     return new Promise((resolve) => {
@@ -357,10 +401,7 @@ export function startVodSession(vodId: string, deps: SessionDeps, options: Sessi
     });
   }
 
-  // Плеер Twitch сам качает -unmuted вместо -muted и декодирует звук одним потоком, поэтому стыка нет вовсе.
-  // Диапазоны, которые он мог скачать до установки правил, остаются на оверлее: иначе после перемотки
-  // часть сегментов пришла бы со звуком, и оверлей звучал бы поверх. Перенесённые из прошлой сессии
-  // диапазоны подменяются снова без этой проверки: в буфере они уже могут лежать со звуком.
+  // Перенесённые из прошлой сессии диапазоны подменяются снова без проверки буфера: там они уже могут лежать со звуком.
   async function redirectRanges(playlist: AudioPlaylist, candidates: RestoreRange[], lengthSeconds: number): Promise<RestoreRange[]> {
     const location = parseCdnLocation(playlist.baseUrl);
     if (!location || !candidates.length || !playlist.renditions.some((name) => name !== 'audio_only')) return [];

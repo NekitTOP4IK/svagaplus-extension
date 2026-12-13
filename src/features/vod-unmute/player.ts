@@ -1,8 +1,8 @@
 import { warn } from './log';
 import type { RestoreRange, RestoreSegment } from './model';
+import { segmentCache } from './segment-cache';
 
 const AUDIO_MIME = 'audio/mp4; codecs="mp4a.40.2"';
-const TIMEOUT_MS = 15_000;
 
 export interface RangePlayer {
   readonly element: HTMLAudioElement;
@@ -49,30 +49,6 @@ function bufferOp(buffer: SourceBuffer, op: () => void): Promise<void> {
       finish(error);
     }
   });
-}
-
-// AbortSignal.any появился только в Firefox 124, а поддерживаем с 115.
-function withTimeout(signal: AbortSignal): AbortSignal {
-  const combined = new AbortController();
-  const timer = setTimeout(() => combined.abort(), TIMEOUT_MS);
-  signal.addEventListener('abort', () => combined.abort(), { once: true });
-  combined.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
-  return combined.signal;
-}
-
-async function download(url: string, signal: AbortSignal): Promise<ArrayBuffer> {
-  const response = await fetch(url, { signal: withTimeout(signal) });
-  if (response.status !== 200) throw new Error(`HTTP ${response.status} for ${url}`);
-  return response.arrayBuffer();
-}
-
-async function downloadWithRetry(url: string, signal: AbortSignal): Promise<ArrayBuffer> {
-  try {
-    return await download(url, signal);
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return download(url, signal);
-  }
 }
 
 export function planSegments(
@@ -128,7 +104,7 @@ export function createRangePlayer(): RangePlayer {
 
   async function appendIndex(state: ActiveLoad, index: number): Promise<void> {
     const segment = state.range.segments[index];
-    const data = await downloadWithRetry(segment.url, state.signal);
+    const data = await segmentCache.get(segment.url, state.signal);
     if (state.signal.aborted) return;
     await bufferOp(state.buffer, () => {
       if (state.range.timeBase === null) state.buffer.timestampOffset = segment.start;
@@ -179,10 +155,9 @@ export function createRangePlayer(): RangePlayer {
     await waitForEvent(source, 'sourceopen');
     if (signal.aborted) return null;
     const buffer = source.addSourceBuffer(AUDIO_MIME);
-    // С известной базой звук ложится по своим меткам времени, как у видео Twitch; без неё — встык по плейлисту.
     if (range.timeBase === null) buffer.mode = 'sequence';
     else buffer.timestampOffset = -range.timeBase;
-    const init = await downloadWithRetry(range.initUrl, signal);
+    const init = await segmentCache.get(range.initUrl, signal);
     if (signal.aborted) return null;
     await bufferOp(buffer, () => buffer.appendBuffer(init));
 

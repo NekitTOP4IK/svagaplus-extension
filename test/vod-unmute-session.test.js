@@ -475,7 +475,7 @@ test('server ranges play through the overlay on a TS VOD', async () => {
   assert.equal(s.calls.players.length, 1);
   assert.deepEqual(s.calls.redirects, []);
   assert.deepEqual(spans(s.calls.seekbars[0]), [[120, 150, 'server']]);
-  assert.match(s.calls.notices[0].text, /голубым — с сервера Свага\+/);
+  assert.match(s.calls.notices[0].text, /или голубым, если звук получен с сервера СВАГА\+\)/);
   assert.deepEqual(s.calls.decodeTimes.map((c) => c.url), ['https://srv.test/api/v3/vod-segments/42/audio_only/12.mp4?e=1000&k=k1']);
   s.video.currentTime = 125;
   s.tick();

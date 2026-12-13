@@ -23,6 +23,7 @@ test('adds a row with the question and two buttons under the Twitch text', () =>
   renderServerOffer(doc, noop);
   const [row] = offers(doc);
   assert.equal(row.parentElement, plate(doc));
+  assert.ok(plate(doc).classList.contains('svp-server-offer-host'));
   assert.equal(row.querySelector('.svp-server-offer__text').textContent, 'Включить звук с сервера Свага+?');
   assert.deepEqual(buttons(doc).map((b) => b.textContent), ['Включить', 'Не сейчас']);
   assert.equal(plate(doc).querySelector('p.CoreText-x').textContent, 'Видео содержит материалы, принадлежащие третьей стороне.');
@@ -49,6 +50,7 @@ test('waits for the alert and redraws after Twitch re-renders it', async () => {
   await flush();
   assert.equal(offers(doc).length, 1);
   assert.equal(offers(doc)[0].parentElement, plate(doc));
+  assert.ok(plate(doc).classList.contains('svp-server-offer-host'));
 });
 
 test('dispose leaves the Twitch plate as it was', async () => {

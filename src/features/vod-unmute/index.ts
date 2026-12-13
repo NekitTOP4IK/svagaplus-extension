@@ -40,6 +40,16 @@ function findVideo(): HTMLVideoElement | null {
   return document.querySelector<HTMLVideoElement>('[data-a-target="video-player"] video') ?? document.querySelector('video');
 }
 
+// На главной канала адрес остаётся /<канал>, а плеер в шапке играет запись, на которую ведёт ссылка в шапке.
+const CHANNEL_HOME_VOD_LINK = '.home-offline-hero a[href*="/videos/"]';
+
+function pageVodId(): string | null {
+  const fromUrl = parseVodIdFromUrl(location.href);
+  if (fromUrl) return fromUrl;
+  const link = document.querySelector<HTMLAnchorElement>(CHANNEL_HOME_VOD_LINK);
+  return link ? parseVodIdFromUrl(link.href) : null;
+}
+
 function defaultStartSession(vodId: string, options: SessionOptions): Session {
   const deps: SessionDeps = {
     fetchMuteInfo,
@@ -58,7 +68,7 @@ function defaultStartSession(vodId: string, options: SessionOptions): Session {
     clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
     now: () => Date.now(),
     document,
-    currentVodId: () => parseVodIdFromUrl(location.href),
+    currentVodId: pageVodId,
     serverAudio: server ? server.settings() : { enabled: false, offered: true },
     serverChannels: async () => (server ? server.channels() : null),
     serverRecording: async (id) => (server ? server.recording(id) : null),
@@ -70,7 +80,7 @@ function defaultStartSession(vodId: string, options: SessionOptions): Session {
 
 function sync(): void {
   if (!watching) return;
-  const vodId = parseVodIdFromUrl(location.href);
+  const vodId = pageVodId();
   if (vodId !== currentVodId) replaceSession(vodId, false);
 }
 
@@ -87,8 +97,6 @@ function replaceSession(vodId: string | null, sameVod: boolean): void {
   }
 }
 
-// Twitch меняет адрес из основного мира страницы, а патч history из content script
-// видит не все переходы, поэтому адрес ещё и опрашивается.
 function patchHistory(): void {
   if (historyPatched) return;
   historyPatched = true;
@@ -115,7 +123,7 @@ export function startVodUnmuteContent(options: StartOptions = {}): void {
 
 export function restartVodSession(): void {
   if (!watching) return;
-  const vodId = parseVodIdFromUrl(location.href);
+  const vodId = pageVodId();
   replaceSession(vodId, vodId !== null && vodId === currentVodId);
 }
 
