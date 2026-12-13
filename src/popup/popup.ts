@@ -338,7 +338,7 @@ async function onToggleChange(
       details: 'Расширение не подтвердило изменение переключателя.',
       source: 'popup',
     });
-    render(); // rolls the switch back to the last confirmed value
+    render(); 
     return;
   }
 
@@ -381,7 +381,6 @@ function renderAliasList(): void {
   const list = $('aliasList');
   if (list) {
     list.hidden = aliasItems.length === 0;
-    // Только textContent: алиас — произвольный пользовательский текст.
     list.replaceChildren(...aliasItems.map(({ login, alias }) => {
       const row = document.createElement('li');
       row.className = 'alias-row';
@@ -437,7 +436,6 @@ async function withAliasBusy(task: () => Promise<void>): Promise<void> {
 
 async function removeAliasFromList(login: string): Promise<void> {
   await withAliasBusy(async () => {
-    // Локально удаляется всегда; ok: false означает, что не дошло только до сервера.
     await sendMessage<AliasMutationResponse>({ type: 'DELETE_ALIAS', login });
     setAliasStatus(null);
   });
@@ -459,8 +457,6 @@ async function exportAliasList(): Promise<void> {
   setAliasStatus(`Сохранено: ${formatAliasCount(data.length)}.`, 'ok');
 }
 
-// Firefox закрывает popup, как только открывается системный диалог выбора файла,
-// и событие change до страницы уже не доходит. Поэтому там импорт идёт из обычной вкладки.
 const isFirefox = navigator.userAgent.includes('Firefox');
 const openedAsTab = new URLSearchParams(location.search).has('tab');
 
@@ -516,7 +512,6 @@ function bindAliasEvents(): void {
   const fileInput = $('aliasImportFile') as HTMLInputElement | null;
   fileInput?.addEventListener('change', () => { void importAliasFile(fileInput); });
 
-  // Фон дописывает алиасы при синхронизации, карточки на Twitch — при переименовании.
   browser.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && 'aliases' in changes && !aliasBusy) void loadAliases();
   });
