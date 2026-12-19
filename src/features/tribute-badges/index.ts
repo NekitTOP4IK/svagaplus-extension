@@ -1,5 +1,6 @@
 import { BACKEND_URL } from '../../shared/config';
 import browser from '../../shared/browser';
+import { noteJoinAck } from '../../devtools/seam';
 import { getSharedSocket, type SharedSocket } from '../../shared/socket';
 import { normalizeTwitchLogin } from '../../shared/twitch';
 import { fetchBadgeCard, fetchChannelBadges, normalizeViewerBadges } from './api';
@@ -592,6 +593,7 @@ async function openChannelSnapshot(channelName: string): Promise<SnapshotMode> {
 }
 
 function forwardJoinAck(channelName: string, ack: unknown, reconnect: boolean): void {
+  noteJoinAck(channelName, ack, reconnect);
   if (!ack || typeof ack !== 'object') return;
   const { rev, global_rev } = ack as { rev?: unknown; global_rev?: unknown };
   if (typeof rev !== 'number' || typeof global_rev !== 'number') return;
@@ -1108,5 +1110,26 @@ export function subscribeRealtimeChannel(handlers: {
   return () => {
     if (handlers.onSocialRatingUpdate) socialRatingListeners.delete(handlers.onSocialRatingUpdate);
     if (handlers.onBadgeGrantsUpdated) badgeGrantListeners.delete(handlers.onBadgeGrantsUpdated);
+  };
+}
+
+/** Перерисовка текущего канала после сброса кэшей в фоне; в отличие от channel_refresh — без джиттера и без повторной инвалидации фона. */
+export function refreshCurrentChannel(): void {
+  const channelName = currentChannelName;
+  if (!channelName) return;
+  channelStyles.clearChannel(channelName);
+  scheduleDynamicStyles();
+  invalidateViewerBadgeCache(channelName);
+  void fetchBadges(channelName);
+}
+
+export function inspectViewer(login: string): { channel: string | null; style: unknown; cached: unknown } {
+  const channelName = currentChannelName;
+  const normalized = normalizeLogin(login);
+  if (!channelName || !normalized) return { channel: channelName, style: null, cached: null };
+  return {
+    channel: channelName,
+    style: channelStyles.usersFor(channelName)[normalized] ?? null,
+    cached: viewerBadgeCache[viewerBadgeKey(channelName, normalized)] ?? null,
   };
 }

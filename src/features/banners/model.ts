@@ -35,15 +35,19 @@ export type MaintenancePhase = 'upcoming' | 'live' | 'over';
 export type ChatPlate =
   | { kind: 'update'; notice: UpdateNotice }
   | { kind: 'connection'; retryAt: number | null }
+  | { kind: 'restored'; until: number }
   | { kind: 'banner'; banner: Banner };
 
 export interface ChatPlateInput {
   update: UpdateNotice | null;
   connectionLost: boolean;
   retryAt: number | null;
+  restoredUntil: number | null;
   banners: Banner[];
   now: number;
 }
+
+export const RESTORED_MS = 3000;
 
 export const EMPTY_BANNER_STATE: BannerState = { snapshot: null, dismissed: [] };
 
@@ -164,7 +168,7 @@ export function dismissBanner(state: BannerState, id: number): BannerState {
 }
 
 export function pickChatPlate(input: ChatPlateInput): ChatPlate | null {
-  const { update, connectionLost, retryAt, now } = input;
+  const { update, connectionLost, retryAt, restoredUntil, now } = input;
   const alive = input.banners.filter((banner) => !isOver(banner, now));
   const phaseOf = (banner: Banner) => (banner.maintenance ? maintenancePhase(banner.maintenance, now) : null);
   const notice = (tone: UpdateNotice['tone']): ChatPlate | null => (update?.tone === tone ? { kind: 'update', notice: update } : null);
@@ -180,6 +184,7 @@ export function pickChatPlate(input: ChatPlateInput): ChatPlate | null {
   return (
     notice('warning') ??
     (connectionLost ? { kind: 'connection', retryAt } : null) ??
+    (restoredUntil && restoredUntil > now ? { kind: 'restored', until: restoredUntil } : null) ??
     bannerPlate(alive.find((banner) => phaseOf(banner) === 'live')) ??
     bannerPlate(ranked) ??
     bannerPlate(alive.find((banner) => phaseOf(banner) === 'upcoming')) ??

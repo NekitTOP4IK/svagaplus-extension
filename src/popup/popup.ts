@@ -6,6 +6,7 @@ import { aliasExportFilename, formatAliasCount, parseAliasImport, toSortedAliasI
 import { buildPopupErrorBanner, type PopupErrorBanner } from './error-banner';
 import { startPopupUpdateNotice } from '../features/update-notice';
 import { startPopupBanners } from '../features/banners';
+import { startDevtoolsPopup } from '../devtools/seam';
 import { derivePopupView, shouldApplyMetricsResponse, type AccountView, type PopupMetricsState, type PopupRating, type PopupState, type UiStatus } from './view-model';
 
 type ViewerAccountResponse = {
@@ -49,6 +50,9 @@ type AliasExportResponse = { data?: AliasItem[]; count?: number };
 const DEFAULT_SETTINGS: ExtensionSettings = {
   socialRatingEnabled: true,
   customNicknamesEnabled: true,
+  vodUnmuteEnabled: true,
+  vodServerAudioEnabled: false,
+  vodServerAudioOffered: false,
 };
 
 const state: PopupState = {
@@ -175,6 +179,8 @@ function render(): void {
   const secondary = $('secondaryAction') as HTMLButtonElement | null;
   const socialRatingToggle = $('socialRatingToggle') as HTMLInputElement | null;
   const customNicknamesToggle = $('customNicknamesToggle') as HTMLInputElement | null;
+  const vodUnmuteToggle = $('vodUnmuteToggle') as HTMLInputElement | null;
+  const vodServerAudioToggle = $('vodServerAudioToggle') as HTMLInputElement | null;
   if (primary) primary.disabled = view.busy;
   if (secondary) secondary.disabled = view.busy;
   if (socialRatingToggle) {
@@ -184,6 +190,14 @@ function render(): void {
   if (customNicknamesToggle) {
     customNicknamesToggle.disabled = view.busy;
     customNicknamesToggle.checked = view.customNicknamesEnabled;
+  }
+  if (vodUnmuteToggle) {
+    vodUnmuteToggle.disabled = view.busy;
+    vodUnmuteToggle.checked = view.vodUnmuteEnabled;
+  }
+  if (vodServerAudioToggle) {
+    vodServerAudioToggle.disabled = view.busy;
+    vodServerAudioToggle.checked = view.vodServerAudioEnabled;
   }
 
   if (view.accountView === 'connected') {
@@ -324,7 +338,7 @@ async function onToggleChange(
       details: 'Расширение не подтвердило изменение переключателя.',
       source: 'popup',
     });
-    render(); // rolls the switch back to the last confirmed value
+    render(); 
     return;
   }
 
@@ -367,7 +381,6 @@ function renderAliasList(): void {
   const list = $('aliasList');
   if (list) {
     list.hidden = aliasItems.length === 0;
-    // Только textContent: алиас — произвольный пользовательский текст.
     list.replaceChildren(...aliasItems.map(({ login, alias }) => {
       const row = document.createElement('li');
       row.className = 'alias-row';
@@ -423,7 +436,6 @@ async function withAliasBusy(task: () => Promise<void>): Promise<void> {
 
 async function removeAliasFromList(login: string): Promise<void> {
   await withAliasBusy(async () => {
-    // Локально удаляется всегда; ok: false означает, что не дошло только до сервера.
     await sendMessage<AliasMutationResponse>({ type: 'DELETE_ALIAS', login });
     setAliasStatus(null);
   });
@@ -445,8 +457,6 @@ async function exportAliasList(): Promise<void> {
   setAliasStatus(`Сохранено: ${formatAliasCount(data.length)}.`, 'ok');
 }
 
-// Firefox закрывает popup, как только открывается системный диалог выбора файла,
-// и событие change до страницы уже не доходит. Поэтому там импорт идёт из обычной вкладки.
 const isFirefox = navigator.userAgent.includes('Firefox');
 const openedAsTab = new URLSearchParams(location.search).has('tab');
 
@@ -502,7 +512,6 @@ function bindAliasEvents(): void {
   const fileInput = $('aliasImportFile') as HTMLInputElement | null;
   fileInput?.addEventListener('change', () => { void importAliasFile(fileInput); });
 
-  // Фон дописывает алиасы при синхронизации, карточки на Twitch — при переименовании.
   browser.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && 'aliases' in changes && !aliasBusy) void loadAliases();
   });
@@ -534,6 +543,16 @@ function bindEvents(): void {
   customNicknamesToggle?.addEventListener('change', () => {
     void onToggleChange(customNicknamesToggle, 'customNicknamesEnabled');
   });
+
+  const vodUnmuteToggle = $('vodUnmuteToggle') as HTMLInputElement | null;
+  vodUnmuteToggle?.addEventListener('change', () => {
+    void onToggleChange(vodUnmuteToggle, 'vodUnmuteEnabled');
+  });
+
+  const vodServerAudioToggle = $('vodServerAudioToggle') as HTMLInputElement | null;
+  vodServerAudioToggle?.addEventListener('change', () => {
+    void onToggleChange(vodServerAudioToggle, 'vodServerAudioEnabled');
+  });
 }
 
 bindEvents();
@@ -543,6 +562,7 @@ const updateNotice = document.getElementById('updateNotice');
 if (updateNotice) startPopupUpdateNotice(updateNotice);
 const bannerStack = document.getElementById('bannerStack');
 if (bannerStack) startPopupBanners(bannerStack);
+startDevtoolsPopup();
 void loadState();
 void loadAliases();
 
