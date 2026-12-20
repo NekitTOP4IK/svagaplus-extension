@@ -21,7 +21,9 @@ import {
   deleteAlias,
   exportAliases,
   fetchRatingForCard,
+  clearRatingCache,
   getAliases,
+  peekRatingCache,
   getUserRating,
   importAliases,
   refreshMe,
@@ -30,7 +32,11 @@ import {
   syncAliasesWithServer,
 } from '../features/social-rating/background';
 import { apiCooldown, channelBadgesKey } from '../shared/request-cooldown';
-import { startUpdateChecks } from '../features/update-notice/background';
+import { checkForUpdate, startUpdateChecks } from '../features/update-notice/background';
+import { handleDevtoolsMessage, withRatingOverride, type BackgroundDevDeps } from '../devtools/seam';
+import { startBannerChecks } from '../features/banners/background';
+import { ChannelSnapshotStore, type SnapshotEvent, type SnapshotStorage } from '../features/tribute-badges/snapshot-store';
+import { handleVodUnmuteMessage, startVodUnmuteBackground } from '../features/vod-unmute/background';
 
 type ViewerAccountResponse = {
   ok: true;
@@ -51,6 +57,8 @@ type ViewerConnectResponse =
     source?: ViewerAuthFeedback['source'];
     stage?: ViewerAuthFeedback['stage'];
   };
+
+declare const __BUILD_CHANNEL__: 'prod' | 'staging';
 
 const LOGIN_RE = /^[a-z0-9_]{3,25}$/;
 const MAX_ALIAS_LENGTH = 64;
@@ -125,6 +133,56 @@ async function restoreApiCooldown(): Promise<void> {
   };
   apiCooldown.setChangeListener(persist);
   persist(apiCooldown.snapshot());
+}
+
+function sessionSnapshotStorage(): SnapshotStorage | undefined {
+  const area = browser.storage?.session;
+  if (!area) return undefined;
+  return {
+    get: async (key) => (await area.get(key))?.[key],
+    set: async (key, value) => area.set({ [key]: value }),
+    remove: async (key) => area.remove(key),
+  };
+}
+
+const channelSnapshots = new ChannelSnapshotStore({
+  backendUrl: BACKEND_URL,
+  fetch: (url, init) => fetch(url, init),
+  cooldown: apiCooldown,
+  cooldownReady: apiCooldownRestored,
+  storage: sessionSnapshotStorage(),
+});
+
+const SNAPSHOT_EVENT_TYPES = new Set<SnapshotEvent['type']>([
+  'user_update',
+  'channel_refresh',
+  'badge_grants_updated',
+  'viewer_refresh',
+]);
+
+function isRev(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isOptionalRev(value: unknown): value is number | undefined {
+  return value === undefined || isRev(value);
+}
+
+function parseSnapshotEvent(value: unknown): SnapshotEvent | null {
+  if (!isRecord(value) || !SNAPSHOT_EVENT_TYPES.has(value.type as SnapshotEvent['type'])) return null;
+  if (!isOptionalRev(value.rev) || !isOptionalRev(value.global_rev)) return null;
+  if (value.data !== undefined && !isRecord(value.data)) return null;
+  return {
+    type: value.type as SnapshotEvent['type'],
+    rev: value.rev,
+    global_rev: value.global_rev,
+    data: value.data as Record<string, unknown> | undefined,
+  };
+}
+
+async function answerChannelBadges(channelLogin: string, logins: string[], force: boolean): Promise<unknown> {
+  const fromSnapshot = await channelSnapshots.answer(channelLogin, uniqueSortedLogins(logins));
+  return fromSnapshot ?? fetchChannelBadges(channelLogin, logins, force);
 }
 
 function nextChannelBadgeSeq(): number {
@@ -890,9 +948,36 @@ async function broadcastSettingsChanged(settings: ExtensionSettings): Promise<vo
   }));
 }
 
+// В prod webpack сворачивает условие в false и выбрасывает объект целиком.
+const devtoolsDeps: BackgroundDevDeps | null = __BUILD_CHANNEL__ === 'staging'
+  ? {
+    checkForUpdate,
+    clearBadges: () => {
+      for (const key of new Set([...channelBadgeViewersCache.keys(), ...channelBadgeViewerInflight.keys()])) {
+        const separator = key.indexOf(':');
+        if (separator >= 0) bumpChannelBadgeGeneration(key.slice(0, separator), key.slice(separator + 1));
+      }
+      channelBadgeViewersCache.clear();
+      channelBadgeViewerIndex.clear();
+      channelBadgeAssetsCache.clear();
+      channelBadgeFontPresetsCache.clear();
+      badgeCardCache.clear();
+    },
+    snapshots: channelSnapshots,
+    cooldown: apiCooldown,
+    clearRatings: clearRatingCache,
+    peekBadges: (channel, login) => channelBadgeViewersCache.get(channelViewerKey(channel, login))?.data ?? null,
+    peekRating: peekRatingCache,
+    aliases: getAliases,
+  }
+  : null;
+
 browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime.MessageSender): Promise<unknown> | undefined => {
   if (sender.id && sender.id !== browser.runtime.id) return undefined;
   if (!message || typeof message !== 'object' || typeof (message as { type?: unknown }).type !== 'string') return undefined;
+
+  const vodUnmute = handleVodUnmuteMessage((message as { type: string }).type, message, sender, { broadcastSettingsChanged });
+  if (vodUnmute) return vodUnmute;
 
   switch ((message as { type: string }).type) {
     case 'viewer:startConnect':
@@ -924,6 +1009,19 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
         if (typeof patch.customNicknamesEnabled !== 'boolean') return badRequest();
         nextPatch.customNicknamesEnabled = patch.customNicknamesEnabled;
       }
+      if ('vodUnmuteEnabled' in patch) {
+        if (typeof patch.vodUnmuteEnabled !== 'boolean') return badRequest();
+        nextPatch.vodUnmuteEnabled = patch.vodUnmuteEnabled;
+      }
+      if ('vodServerAudioEnabled' in patch) {
+        if (typeof patch.vodServerAudioEnabled !== 'boolean') return badRequest();
+        nextPatch.vodServerAudioEnabled = patch.vodServerAudioEnabled;
+      }
+      if ('vodServerAudioOffered' in patch) {
+        if (typeof patch.vodServerAudioOffered !== 'boolean') return badRequest();
+        nextPatch.vodServerAudioOffered = patch.vodServerAudioOffered;
+      }
+      if ('vodServerAudioEnabled' in nextPatch) nextPatch.vodServerAudioOffered = true;
 
       return setExtensionSettings(nextPatch).then(async (settings) => {
         await broadcastSettingsChanged(settings);
@@ -933,13 +1031,13 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
     case 'GET_USER_RATING': {
       const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
       if (!channelLogin) return badRequest();
-      return getUserRating(channelLogin);
+      return getUserRating(channelLogin).then((rating) => withRatingOverride(null, rating));
     }
     case 'FETCH_RATING': {
       const login = normalizeLogin((message as { login?: unknown }).login);
       const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
       if (!login || !channelLogin) return badRequest();
-      return fetchRatingForCard(login, channelLogin);
+      return fetchRatingForCard(login, channelLogin).then((rating) => withRatingOverride(login, rating));
     }
     case 'FETCH_BADGE_CARD': {
       const page = (message as { page?: unknown }).page;
@@ -959,7 +1057,28 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
         logins.push(login);
       }
 
-      return fetchChannelBadges(channelLogin, logins, force);
+      return answerChannelBadges(channelLogin, logins, force);
+    }
+    case 'SNAPSHOT_OPEN': {
+      const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
+      if (!channelLogin) return badRequest();
+      return channelSnapshots.open(channelLogin).then((mode) => ({ ok: true, mode }));
+    }
+    case 'SNAPSHOT_SYNC': {
+      const { channelLogin: rawChannel, rev, global_rev, reconnect } = message as {
+        channelLogin?: unknown; rev?: unknown; global_rev?: unknown; reconnect?: unknown;
+      };
+      const channelLogin = normalizeLogin(rawChannel);
+      if (!channelLogin || !isRev(rev) || !isRev(global_rev)) return badRequest();
+      channelSnapshots.sync(channelLogin, rev, global_rev, reconnect === true);
+      return Promise.resolve({ ok: true });
+    }
+    case 'SNAPSHOT_EVENT': {
+      const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
+      const event = parseSnapshotEvent((message as { event?: unknown }).event);
+      if (!channelLogin || !event) return badRequest();
+      channelSnapshots.event(channelLogin, event);
+      return Promise.resolve({ ok: true });
     }
     case 'INVALIDATE_TRIBUTE_BADGE_CACHE': {
       const channelLogin = normalizeLogin((message as { channelLogin?: unknown }).channelLogin);
@@ -1063,7 +1182,7 @@ browser.runtime.onMessage.addListener((message: unknown, sender: browser.Runtime
       return typeof url === 'string' ? fetchImageAsDataUrl(url) : badRequest();
     }
     default:
-      return undefined;
+      return devtoolsDeps ? handleDevtoolsMessage(message as { type: string }, devtoolsDeps) : undefined;
   }
 });
 
@@ -1072,6 +1191,8 @@ browser.runtime.onInstalled.addListener(() => {
 });
 
 startUpdateChecks();
+startBannerChecks();
+startVodUnmuteBackground();
 
 browser.runtime.onStartup.addListener(() => {
   void validateStoredAccount();

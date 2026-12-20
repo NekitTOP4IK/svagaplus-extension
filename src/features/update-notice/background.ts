@@ -1,6 +1,7 @@
 import browser from '../../shared/browser';
 import { BACKEND_URL } from '../../shared/config';
 import { getUpdateState, setUpdateState } from '../../shared/storage';
+import { effectiveInstallTarget } from '../../devtools/seam';
 import { pickRelease, type InstallTarget } from './model';
 
 const CHECK_ALARM = 'svagaplus-update-check';
@@ -14,12 +15,12 @@ function installTarget(): InstallTarget {
   return { firefox, storeInstall };
 }
 
-async function checkForUpdate(): Promise<void> {
+export async function checkForUpdate(): Promise<void> {
   const response = await fetch(`${BACKEND_URL}/api/extension/info`, { cache: 'no-store' });
   if (!response.ok) return;
   const info: unknown = await response.json();
   if (typeof info !== 'object' || info === null) return;
-  const release = pickRelease(info as Record<string, unknown>, installTarget(), BACKEND_URL);
+  const release = pickRelease(info as Record<string, unknown>, await effectiveInstallTarget(installTarget()), BACKEND_URL);
   const state = await getUpdateState();
   await setUpdateState({ ...state, release, checkedAt: Date.now() });
 }

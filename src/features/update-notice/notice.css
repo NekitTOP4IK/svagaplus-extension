@@ -1,5 +1,18 @@
 /* Update notice plate. Square corners are intentional. */
 
+/* Зарегистрированные цвета интерполируются: так плашка соединения плавно перетекает из серой в зелёную. */
+@property --svp-n {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #71717a;
+}
+
+@property --svp-n-ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #a1a1aa;
+}
+
 .svp-notice {
   --n: #e5372b;
   --n-ink: #ff6b5e;
@@ -28,6 +41,21 @@
 
 .svp-notice--success { --n: #22c55e; --n-ink: #4ade80; }
 .svp-notice--warning { --n: #f5b70a; --n-ink: #fbbf24; --n-btn-ink: #1a1405; }
+.svp-notice--info { --n: #3b82f6; --n-ink: #60a5fa; }
+.svp-notice--tip { --n: #14b8a6; --n-ink: #2dd4bf; }
+.svp-notice--announcement { --n: #9147ff; --n-ink: #bf94ff; }
+.svp-notice--danger { --n: #f43f5e; --n-ink: #fb7185; }
+.svp-notice--maintenance { --n: #f97316; --n-ink: #fb923c; }
+
+.svp-notice--offline,
+.svp-notice--restored {
+  --n: var(--svp-n);
+  --n-ink: var(--svp-n-ink);
+  transition: --svp-n 0.7s ease-out, --svp-n-ink 0.7s ease-out;
+}
+
+.svp-notice--offline { --svp-n: #71717a; --svp-n-ink: #a1a1aa; }
+.svp-notice--restored { --svp-n: #22c55e; --svp-n-ink: #4ade80; }
 
 .tw-root--theme-light .svp-notice {
   --n-bg: #ffffff;
@@ -41,6 +69,15 @@
 
 .tw-root--theme-light .svp-notice--success { --n-ink: #15803d; }
 .tw-root--theme-light .svp-notice--warning { --n-ink: #8a6100; }
+.tw-root--theme-light .svp-notice--info { --n-ink: #1d4ed8; }
+.tw-root--theme-light .svp-notice--tip { --n-ink: #0f766e; }
+.tw-root--theme-light .svp-notice--announcement { --n-ink: #6d28d9; }
+.tw-root--theme-light .svp-notice--danger { --n-ink: #be123c; }
+.tw-root--theme-light .svp-notice--maintenance { --n-ink: #c2410c; }
+.tw-root--theme-light .svp-notice--offline,
+.tw-root--theme-light .svp-notice--restored { --n-ink: var(--svp-n-ink); }
+.tw-root--theme-light .svp-notice--offline { --svp-n-ink: #52525b; }
+.tw-root--theme-light .svp-notice--restored { --svp-n-ink: #15803d; }
 
 .svp-notice__bar {
   flex: none;
@@ -192,6 +229,194 @@
   font-size: 13px;
 }
 
-.update-notice-slot:empty {
-  display: none;
+.svp-notice--wrap .svp-notice__text {
+  flex: 1;
+  white-space: normal;
+}
+
+.svp-notice--multiline .svp-notice__body {
+  padding-block: 8px;
+}
+
+.svp-notice__icon {
+  flex: none;
+  color: var(--n-ink);
+}
+
+.svp-notice__heading {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.svp-notice__kind {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--n-ink);
+}
+
+.svp-notice__message {
+  padding-right: 10px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.svp-notice__top--text {
+  align-items: flex-start;
+}
+
+/* В шапке включён перенос ради чипов техработ: без flex: 1 длинный текст уехал бы под иконку целиком. */
+.svp-notice__heading--text {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.svp-notice__heading--text > .svp-notice__icon {
+  margin-top: 2px;
+}
+
+.svp-notice__heading--text > .svp-notice__title,
+.svp-notice__heading--text > .svp-notice__message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.svp-notice__lead {
+  font-weight: 600;
+}
+
+.svp-notice__text a,
+.svp-notice__message a {
+  color: var(--n-text) !important;
+  border-bottom: 1px solid var(--n-ink);
+  text-decoration: none !important;
+}
+
+.svp-notice__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.svp-notice__chip {
+  padding: 1px 7px;
+  border: 1px solid var(--n-border);
+  font-size: 11px;
+  color: var(--n-muted);
+}
+
+.svp-notice__lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.svp-notice__sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  font-size: 12px;
+}
+
+.svp-notice__muted {
+  color: var(--n-muted);
+}
+
+.svp-notice--entering .svp-notice__body {
+  animation: svp-notice-glow 1.8s ease-out var(--svp-glow-delay, 0s) both;
+}
+
+.svp-notice--entering .svp-notice__bar {
+  animation: svp-notice-bar 1.8s ease-out var(--svp-glow-delay, 0s) both;
+}
+
+.svp-notice--restored .svp-notice__body {
+  position: relative;
+  overflow: hidden;
+}
+
+.svp-notice--restored.svp-notice--entering .svp-notice__body::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--n) 28%, transparent) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: svp-restored-sweep 1.1s ease-out calc(var(--svp-glow-delay, 0s) + 0.12s) forwards;
+  pointer-events: none;
+}
+
+.svp-notice__timer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--n);
+  opacity: 0.85;
+  transform-origin: left;
+  animation: svp-notice-timer linear forwards;
+  pointer-events: none;
+}
+
+@keyframes svp-notice-glow {
+  0% {
+    border-color: var(--n-border);
+    box-shadow: 0 0 0 transparent, inset 0 0 0 transparent;
+  }
+  22% {
+    border-color: color-mix(in srgb, var(--n) 65%, var(--n-border));
+    box-shadow:
+      0 0 22px -2px color-mix(in srgb, var(--n) 55%, transparent),
+      inset 0 0 18px color-mix(in srgb, var(--n) 20%, transparent);
+  }
+  100% {
+    border-color: var(--n-border);
+    box-shadow: 0 0 0 transparent, inset 0 0 0 transparent;
+  }
+}
+
+@keyframes svp-notice-bar {
+  22% {
+    box-shadow:
+      0 0 10px var(--n),
+      0 0 28px color-mix(in srgb, var(--n) 70%, transparent);
+  }
+}
+
+@keyframes svp-restored-sweep {
+  to { transform: translateX(100%); }
+}
+
+@keyframes svp-notice-timer {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svp-notice--offline,
+  .svp-notice--restored {
+    transition: none;
+  }
+
+  .svp-notice--entering .svp-notice__body,
+  .svp-notice--entering .svp-notice__bar {
+    animation: none;
+  }
+
+  .svp-notice--restored.svp-notice--entering .svp-notice__body::before {
+    display: none;
+  }
+}
+
+/* Отступ у самой плашки, а не у контейнера: уходящая плашка схлопывает его вместе с собой, без скачка в конце. */
+.update-notice-slot > .svp-notice,
+.banner-stack > .svp-notice {
+  margin-bottom: 8px;
 }

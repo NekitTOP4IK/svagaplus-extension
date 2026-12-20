@@ -47,7 +47,7 @@ export function buildPopupErrorBanner(input: PopupErrorInput | null | undefined)
 
   if (code === 'redirect_uri_mismatch' || code === 'redirect_mismatch') {
     return {
-      title: 'Twitch отклонил redirect URI',
+      title: 'Redirect URI отклонён Twitch',
       detail: `Ожидался: ${data.redirectUri ?? 'unknown'}. Получен: ${data.actualRedirectUri ?? 'unknown'}.`,
       code,
       source: normalizeSource(data.source),
