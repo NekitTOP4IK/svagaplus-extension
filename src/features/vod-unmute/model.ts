@@ -145,7 +145,7 @@ function findBox(bytes: Uint8Array, path: string[], from = 0, to = bytes.length)
       size = to - offset;
     }
     if (size < header) return null;
-    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
     const end = Math.min(offset + size, to);
     if (type === path[0]) {
       return path.length === 1 ? { start: offset + header, end } : findBox(bytes, path.slice(1), offset + header, end);
