@@ -6,13 +6,17 @@ const fake = require('./helpers/fake-browser').installFakeBrowser();
 
 const rules = [];
 fake.permissions = { contains: async () => true };
+const regexChecks = [];
 fake.declarativeNetRequest = {
   getSessionRules: async () => rules.map((rule) => ({ ...rule })),
   updateSessionRules: async ({ removeRuleIds = [], addRules = [] }) => {
     const kept = rules.filter((rule) => !removeRuleIds.includes(rule.id));
     rules.splice(0, rules.length, ...kept, ...addRules);
   },
-  isRegexSupported: async () => ({ isSupported: true }),
+  isRegexSupported: async (options) => {
+    regexChecks.push(options);
+    return { isSupported: true };
+  },
 };
 
 const { handleVodUnmuteMessage, clearServerChannelsCache } = require('../dist-types/features/vod-unmute/background.js');
@@ -31,10 +35,13 @@ test('the devtools overlay-only switch refuses the redirect and drops the tab ru
 });
 
 test('without the switch the redirect is installed for the tab', async () => {
+  regexChecks.length = 0;
   await fake.storage.local.set({ svagaplus_devtools: { vodOverlayOnly: false } });
   const result = await handleVodUnmuteMessage('vodUnmute:redirect', { request: REQUEST }, SENDER);
   assert.equal(result.ok, true);
   assert.equal(rules.length, 1);
+  assert.equal(regexChecks.length, 1);
+  assert.equal(regexChecks[0].requireCapturing, true);
 });
 
 const CHANNELS_BODY = { success: true, data: { items: [{ login: 'streamer', vod: 'everyone', ready_vods: [111] }] } };

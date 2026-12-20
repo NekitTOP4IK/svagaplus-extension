@@ -2,6 +2,15 @@
 
 ---
 
+## [1.5.1] — 20.12.2026
+
+### Исправления
+
+- Анмут VOD в Firefox: `findBox` (`src/features/vod-unmute/model.ts`) больше не вызывает `bytes.subarray(...)` при чтении типа MP4-бокса, а читает 4 байта по индексам. В Firefox content script `fetch().arrayBuffer()` возвращает буфер из realm страницы, и `new Uint8Array(buffer)` остаётся Xray-обёрнутым view — вызов `.subarray()` обращался к `.constructor` через Xray и падал с `Permission denied to access property "constructor"`, ломая `parseTimescale` и `parseDecodeTime`.
+- Анмут VOD в Firefox: в `manifest.firefox.json` добавлены разрешение `declarativeNetRequestWithHostAccess` и `host_permissions` для `https://*.cloudfront.net/*` и `https://*.twitch.tv/*`, чтобы fMP4-сегменты с Twitch CDN подменялись бесшовно (как в Chrome), а не проигрывались через оверлей со слышимым стыком. В `src/features/vod-unmute/background.ts` проверка `isRegexSupported` теперь передаёт `requireCapturing: true`.
+
+---
+
 ## [1.5.0] — 19.12.2026
 
 ### Новое
