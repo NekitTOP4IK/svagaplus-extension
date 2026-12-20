@@ -286,6 +286,48 @@ test('user_update that cannot be patched refetches', async () => {
   assert.equal(calls.length, 2);
 });
 
+// Every open chat of a channel gets the same socket event: refetching all at once
+// sent ~180 snapshot requests within two seconds on prod (30.10.2026).
+const SPREAD = { jitterMs: 200, random: () => 0.5 };
+
+test('a gap refetch waits its jitter instead of firing with every other chat', async () => {
+  const { store, calls } = harness([okSnapshot(10, 3), okSnapshot(13, 3)], SPREAD);
+  await store.open('olesha');
+  store.event('olesha', { type: 'user_update', rev: 12, data: { twitch_username: 'bob', badge_ids: [] } });
+  await wait(60);
+  assert.equal(calls.length, 1);
+  await store.answer('olesha', ['bob']);
+  assert.equal(calls.length, 2);
+});
+
+test('a user_update that cannot be patched refetches after its jitter', async () => {
+  const { store, calls } = harness([okSnapshot(10, 3), okSnapshot(11, 3)], SPREAD);
+  await store.open('olesha');
+  store.event('olesha', { type: 'user_update', rev: 11, data: { twitch_username: 'bob' } });
+  await wait(40);
+  assert.equal(calls.length, 1);
+  await store.answer('olesha', ['bob']);
+  assert.equal(calls.length, 2);
+});
+
+test('a user_update without rev that cannot be patched refetches after its jitter', async () => {
+  const { store, calls } = harness([okSnapshot(10, 3), okSnapshot(10, 3)], SPREAD);
+  await store.open('olesha');
+  store.event('olesha', { type: 'user_update', data: { twitch_username: 'alice' } });
+  await wait(40);
+  assert.equal(calls.length, 1);
+  await store.answer('olesha', ['alice']);
+  assert.equal(calls.length, 2);
+});
+
+test('the own join ack still refetches at once', async () => {
+  const { store, calls } = harness([okSnapshot(10, 3), okSnapshot(12, 3)], { jitterMs: 10_000, random: () => 0.99 });
+  await store.open('olesha');
+  store.sync('olesha', 12, 3, false);
+  await wait(20);
+  assert.equal(calls.length, 2);
+});
+
 function memoryStorage(initial = {}) {
   const values = new Map(Object.entries(initial));
   return {
@@ -339,4 +381,26 @@ test('a channel that turns unknown drops its stored snapshot', async () => {
   const restarted = harness([reply(404, { error: 'channel_not_found' })], { storage });
   assert.equal(await restarted.store.open('olesha'), 'unknown');
   assert.equal(storage.values.has('channel-snapshot:olesha'), false);
+});
+
+test('clear drops entries and stored copies', async () => {
+  const storage = memoryStorage();
+  const { store, calls } = harness([okSnapshot(10, 3, { alice: ALICE }), okSnapshot(11, 3, { alice: ALICE })], { storage });
+  assert.equal(await store.open('olesha'), 'snapshot');
+  await wait(0);
+  assert.equal(storage.values.size, 1);
+
+  await store.clear();
+  assert.equal(storage.values.size, 0);
+  assert.equal(store.describe('olesha'), null);
+
+  assert.equal(await store.open('olesha'), 'snapshot');
+  assert.equal(calls[1].headers['If-None-Match'], undefined);
+});
+
+test('describe reports mode and revisions', async () => {
+  const { store } = harness([okSnapshot(10, 3, { alice: ALICE, bob: ALICE })]);
+  assert.equal(store.describe('olesha'), null);
+  await store.open('olesha');
+  assert.deepEqual(store.describe('olesha'), { mode: 'snapshot', rev: 10, globalRev: 3, etag: '"10.3"', viewers: 2 });
 });
