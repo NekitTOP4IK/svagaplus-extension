@@ -212,3 +212,17 @@ test('parseDecodeTime works on a cut-off download', () => {
   assert.equal(parseDecodeTime(full.slice(0, 200)), 53858320);
   assert.equal(parseDecodeTime(new Uint8Array(0)), null);
 });
+
+function withBlockedSubarray(bytes) {
+  Object.defineProperty(bytes, 'subarray', {
+    value() {
+      throw new Error('Permission denied to access property "constructor"');
+    },
+  });
+  return bytes;
+}
+
+test('MP4 box parsers do not call subarray (Firefox Xray wrapper)', () => {
+  assert.equal(parseTimescale(withBlockedSubarray(init(mdhd(0, 48000)))), 48000);
+  assert.equal(parseDecodeTime(withBlockedSubarray(segment(tfdt(1, 53858320)))), 53858320);
+});
