@@ -85,4 +85,9 @@ const off = derivePopupView(state({
 assert.equal(off.socialRatingEnabled, false);
 assert.equal(off.customNicknamesEnabled, false);
 
-console.log('popup-view-model: PASS (8 checks)');
+const serverAudio = derivePopupView(state({
+  settings: { ...SETTINGS, vodServerAudioEnabled: true },
+}));
+assert.equal(serverAudio.vodServerAudioEnabled, true);
+
+console.log('popup-view-model: PASS (9 checks)');

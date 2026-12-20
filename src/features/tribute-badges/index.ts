@@ -1,8 +1,11 @@
 import { BACKEND_URL } from '../../shared/config';
 import browser from '../../shared/browser';
+import { noteJoinAck } from '../../devtools/seam';
+import { getSharedSocket, type SharedSocket } from '../../shared/socket';
+import { normalizeTwitchLogin } from '../../shared/twitch';
 import { fetchBadgeCard, fetchChannelBadges, normalizeViewerBadges } from './api';
 import { initBadgeCards } from './badge-card';
-import { normalizeLogin, updateDynamicStyles } from './dom';
+import { loginFromNameElement, normalizeLogin, updateDynamicStyles } from './dom';
 import { processNativeMessage } from './native-chat';
 import { processSevenTVMessage } from './seventv-chat';
 import { USERCARD_SELECTOR, processUserCard } from './usercard';
@@ -23,12 +26,6 @@ const CHAT_SCOPED_NAME_SELECTOR = TRIBUTE_NAME_SELECTORS
   .split(',')
   .map((sel) => `.chat-line__message ${sel.trim()}`)
   .join(', ');
-
-declare const io: undefined | ((url: string, options: Record<string, unknown>) => {
-  emit(event: string, payload?: unknown): void;
-  on(event: string, handler: (payload?: any) => void): void;
-  disconnect(): void;
-});
 
 interface CacheEntry {
   expiresAt: number;
@@ -57,7 +54,14 @@ const badgeGrantListeners = new Set<(payload: { channel: string }) => void>();
 const STARTUP_SCAN_DELAYS_MS = [0, 100, 300, 700, 1500, 3000];
 
 let currentChannelName: string | null = null;
-let socket: ReturnType<NonNullable<typeof io>> | null = null;
+let realtimeSocket: SharedSocket | null = null;
+let channelMode: SnapshotMode | null = null;
+let channelSession = 0;
+let joinGeneration = 0;
+let joinedCurrentChannel = false;
+let leftRoomOnThisConnection = false;
+let awaitingJoinAck = true;
+let joinAckTimer: number | null = null;
 let styleRafPending = false;
 let initialFetchSucceeded = false;
 let channelRefreshTimer: number | null = null;
@@ -89,6 +93,9 @@ const VIEWER_BATCH_MAX = 100;
 // channel_refresh и badge_grants_updated приходят всем зрителям канала
 // одновременно; разброс не даёт им разом ударить по /badges.
 const CHANNEL_REFRESH_JITTER_MS = 5_000;
+// Backends that predate the join_channel ack may never call the callback.
+const JOIN_ACK_TIMEOUT_MS = 2_000;
+const SNAPSHOT_FORWARDED_BADGE_UPDATES = new Set(['user_update', 'channel_refresh', 'viewer_refresh']);
 
 function scheduleDynamicStyles(): void {
   if (styleRafPending) return;
@@ -346,7 +353,8 @@ async function flushOneViewerBadgeChunk(channelName: string, logins: string[]): 
 
 function resolveBadgesForLogin(channelName: string | null, login: string, force = false): Promise<Badge[]> {
   const normalizedChannel = normalizeLogin(channelName);
-  const normalizedLoginValue = normalizeLogin(login);
+  // Один не-логин в пачке валит её целиком, вместе с бейджами соседей.
+  const normalizedLoginValue = normalizeTwitchLogin(login);
   if (!normalizedChannel || !normalizedLoginValue) return Promise.resolve([]);
 
   const key = viewerBadgeKey(normalizedChannel, normalizedLoginValue);
@@ -392,9 +400,7 @@ const tributeContext = {
 export function collectVisibleLogins(): string[] {
   const logins = new Set<string>();
   document.querySelectorAll(`${CHAT_SCOPED_NAME_SELECTOR}, .seventv-user-message .seventv-chat-user-username`).forEach((el) => {
-    const raw = (el.textContent || '').replace(/^@/, '').trim();
-    const match = raw.match(/\(([^)]+)\)\s*$/);
-    const login = normalizeLogin(match ? match[1] : raw);
+    const login = loginFromNameElement(el);
     if (login) logins.add(login);
   });
   return Array.from(logins);
@@ -568,37 +574,116 @@ function resetChannelState(clearCache = true): void {
   badgeGrantsRefreshTimer = null;
   stopStartupScan();
   initialFetchSucceeded = false;
-  if (socket) socket.disconnect();
-  socket = null;
+  leaveRealtimeChannel();
   if (clearCache && currentChannelName) invalidateViewerBadgeCache(currentChannelName);
   hiddenMessageQueue.clear();
   softReprocessGeneration += 1;
   hiddenFlushGeneration += 1;
 }
 
-function initSocket(channelName: string): void {
-  if (socket) socket.disconnect();
-  if (typeof io === 'undefined') return;
+type SnapshotMode = 'snapshot' | 'unknown' | 'legacy';
 
-  socket = io(BACKEND_URL, {
-    transports: ['websocket'],
-    reconnectionDelay: 1000,
-    reconnectionDelayMax: 15000,
-    randomizationFactor: 0.7,
+async function openChannelSnapshot(channelName: string): Promise<SnapshotMode> {
+  try {
+    const response = await browser.runtime.sendMessage({ type: 'SNAPSHOT_OPEN', channelLogin: channelName }) as { mode?: unknown } | null;
+    return response?.mode === 'snapshot' || response?.mode === 'unknown' ? response.mode : 'legacy';
+  } catch {
+    return 'legacy';
+  }
+}
+
+function forwardJoinAck(channelName: string, ack: unknown, reconnect: boolean): void {
+  noteJoinAck(channelName, ack, reconnect);
+  if (!ack || typeof ack !== 'object') return;
+  const { rev, global_rev } = ack as { rev?: unknown; global_rev?: unknown };
+  if (typeof rev !== 'number' || typeof global_rev !== 'number') return;
+  browser.runtime.sendMessage({ type: 'SNAPSHOT_SYNC', channelLogin: channelName, rev, global_rev, reconnect }).catch(() => {});
+}
+
+function forwardSnapshotEvent(channelName: string, msg: { type?: unknown; rev?: unknown; global_rev?: unknown; data?: unknown }): void {
+  const event: Record<string, unknown> = { type: msg.type };
+  if (typeof msg.rev === 'number') event.rev = msg.rev;
+  if (typeof msg.global_rev === 'number') event.global_rev = msg.global_rev;
+  if (msg.data && typeof msg.data === 'object') event.data = msg.data;
+  browser.runtime.sendMessage({ type: 'SNAPSHOT_EVENT', channelLogin: channelName, event }).catch(() => {});
+}
+
+function isCurrentJoin(generation: number, channelName: string): boolean {
+  return generation === joinGeneration && channelName === currentChannelName;
+}
+
+function ackMatchesChannel(ack: unknown, channelName: string): boolean {
+  if (!ack || typeof ack !== 'object') return true;
+  const { channel } = ack as { channel?: unknown };
+  return typeof channel !== 'string' || normalizeLogin(channel) === channelName;
+}
+
+function joinChannel(socket: SharedSocket, channelName: string): void {
+  const reconnect = joinedCurrentChannel;
+  const shouldFetch = reconnect || !initialFetchSucceeded;
+  joinedCurrentChannel = true;
+  awaitingJoinAck = leftRoomOnThisConnection;
+  const generation = ++joinGeneration;
+  if (joinAckTimer) clearTimeout(joinAckTimer);
+  // The fetch waits for the ack so a revision mismatch reaches the background
+  // before it answers from a snapshot that missed events while disconnected.
+  let settled = false;
+  const afterJoin = () => {
+    if (settled || !isCurrentJoin(generation, channelName)) return;
+    settled = true;
+    if (joinAckTimer) clearTimeout(joinAckTimer);
+    joinAckTimer = null;
+    awaitingJoinAck = false;
+    if (shouldFetch) void fetchBadges(channelName);
+  };
+  joinAckTimer = window.setTimeout(afterJoin, JOIN_ACK_TIMEOUT_MS);
+  socket.emit('join_channel', { channel_name: channelName }, (ack?: unknown) => {
+    if (!isCurrentJoin(generation, channelName) || !ackMatchesChannel(ack, channelName)) return;
+    forwardJoinAck(channelName, ack, reconnect);
+    afterJoin();
   });
+}
 
-  console.info(LOG_PREFIX, 'socket connecting', { channelName, backend: BACKEND_URL });
+function leaveRealtimeChannel(): void {
+  if (joinedCurrentChannel && currentChannelName && realtimeSocket?.state().connected) {
+    realtimeSocket.emit('leave_channel', { channel_name: currentChannelName });
+    leftRoomOnThisConnection = true;
+  }
+  channelSession += 1;
+  joinGeneration += 1;
+  if (joinAckTimer) clearTimeout(joinAckTimer);
+  joinAckTimer = null;
+  channelMode = null;
+  joinedCurrentChannel = false;
+  awaitingJoinAck = true;
+}
 
-  let socketEverConnected = false;
-  socket.on('connect', () => {
-    console.info(LOG_PREFIX, 'socket connected', {
-      channelName,
-      socketId: (socket as { id?: string } | null)?.id || null,
-      transport: (socket as { io?: { engine?: { transport?: { name?: string } } } } | null)?.io?.engine?.transport?.name || null,
-    });
-    socket?.emit('join_channel', { channel_name: channelName });
-    if (socketEverConnected || !initialFetchSucceeded) void fetchBadges(channelName);
-    socketEverConnected = true;
+function initSocket(channelName: string): void {
+  const socket = bindSharedSocket();
+  if (!socket) return;
+  const session = channelSession;
+  void openChannelSnapshot(channelName).then((mode) => {
+    if (session !== channelSession || channelName !== currentChannelName) return;
+    channelMode = mode;
+    if (mode === 'unknown') {
+      console.info(LOG_PREFIX, 'channel unknown to backend, join skipped', { channelName });
+      return;
+    }
+    if (socket.state().connected) joinChannel(socket, channelName);
+  });
+}
+
+function bindSharedSocket(): SharedSocket | null {
+  if (realtimeSocket) return realtimeSocket;
+  const socket = getSharedSocket();
+  if (!socket) return null;
+  realtimeSocket = socket;
+
+  socket.onConnect(() => {
+    leftRoomOnThisConnection = false;
+    const channelName = currentChannelName;
+    console.info(LOG_PREFIX, 'socket connected', { channelName, mode: channelMode });
+    if (channelName && (channelMode === 'snapshot' || channelMode === 'legacy')) joinChannel(socket, channelName);
   });
 
   socket.on('hello', (msg) => {
@@ -609,149 +694,133 @@ function initSocket(channelName: string): void {
     console.info(LOG_PREFIX, 'joined channel ack', msg);
   });
 
-  socket.on('connect_error', (error) => {
-    console.warn(LOG_PREFIX, 'socket connect_error', {
-      message: error?.message || String(error),
-      data: (error as { data?: unknown } | null)?.data,
-    });
-  });
+  socket.on('badge_update', handleBadgeUpdate);
+  socket.on('social_rating_update', handleSocialRatingUpdate);
+  socket.on('badge_grants_updated', handleBadgeGrantsUpdated);
+  return socket;
+}
 
-  socket.on('disconnect', (reason) => {
-    console.warn(LOG_PREFIX, 'socket disconnected', { reason });
-  });
-
-  socket.on('error', (error) => {
-    console.warn(LOG_PREFIX, 'socket error', error);
-  });
-
-  const manager = (socket as { io?: { on?: (event: string, handler: (...args: any[]) => void) => void } }).io;
-  manager?.on?.('reconnect_attempt', (attempt: number) => {
-    console.info(LOG_PREFIX, 'socket reconnect_attempt', { attempt });
-  });
-  manager?.on?.('reconnect', (attempt: number) => {
-    console.info(LOG_PREFIX, 'socket reconnected', { attempt });
-  });
-  manager?.on?.('reconnect_error', (error: unknown) => {
-    console.warn(LOG_PREFIX, 'socket reconnect_error', error);
-  });
-  manager?.on?.('reconnect_failed', () => {
-    console.warn(LOG_PREFIX, 'socket reconnect_failed');
-  });
-
-  socket.on('badge_update', (msg) => {
-    if (!msg) return;
-    if (DEBUG) console.debug(LOG_PREFIX, 'badge_update raw', msg);
-    if (msg.type === 'channel_refresh') {
-      console.info(LOG_PREFIX, 'channel refresh', { channelName });
-      channelStyles.clearChannel(channelName);
-      scheduleDynamicStyles();
-      invalidateViewerBadgeCache(channelName);
-      browser.runtime.sendMessage({ type: 'INVALIDATE_TRIBUTE_BADGE_CACHE', channelLogin: channelName }).catch(() => {});
-      if (channelRefreshTimer) return;
-      channelRefreshTimer = window.setTimeout(() => {
-        channelRefreshTimer = null;
-        void fetchBadges(channelName);
-      }, Math.random() * CHANNEL_REFRESH_JITTER_MS);
-      return;
-    }
-    if (msg.type === 'viewer_refresh') {
-      const login = normalizeLogin(msg.data?.viewer);
-      if (!login) return;
-      console.info(LOG_PREFIX, 'viewer refresh', { channelName, login });
-      channelStyles.clearViewerEverywhere(login);
-      scheduleDynamicStyles();
-      invalidateViewerBadgeEverywhere(login);
-      browser.runtime.sendMessage({ type: 'INVALIDATE_TRIBUTE_BADGE_CACHE', login }).catch(() => {});
-      refreshUserInChat(login);
-      return;
-    }
-    if (msg.type !== 'user_update' || !msg.data?.twitch_username) return;
-
-    const login = normalizeLogin(msg.data.twitch_username);
-    if (DEBUG) console.debug(LOG_PREFIX, 'user update', {
-      channelName,
-      login,
-      badgeIds: Array.isArray(msg.data.badge_ids) ? msg.data.badge_ids.length : 0,
-      tra: Array.isArray(msg.data.tra_badges) ? msg.data.tra_badges.length : 0,
-      collectible: Array.isArray(msg.data.collectible_badges) ? msg.data.collectible_badges.length : 0,
-      tsr: Array.isArray(msg.data.tsr_badges) ? msg.data.tsr_badges.length : 0,
-    });
-    const key = viewerBadgeKey(channelName, login);
-    incrementViewerBadgeGeneration(channelName, login);
-    getBatchState(channelName).pending.delete(login);
-    if (msg.data.font_presets) channelStyles.assignFontPresets(channelName, msg.data.font_presets);
-    cacheViewerStyle(channelName, login, msg.data);
-    if (Array.isArray(msg.data.badge_ids) && msg.data.badges && typeof msg.data.badges === 'object') {
-      const badges = normalizeViewerBadges({
-        badges: msg.data.badges,
-        viewers: {
-          [login]: msg.data,
-        },
-      }, login);
-      cacheViewerBadges(channelName, login, badges);
-      viewerBadgeInflight[key]?.resolve(badges);
-      delete viewerBadgeInflight[key];
-      cleanupViewerBadgeGeneration(key);
-      browser.runtime.sendMessage({
-        type: 'UPSERT_TRIBUTE_BADGE_CACHE',
-        channelLogin: channelName,
-        login,
-        viewer: msg.data,
-        badges: msg.data.badges,
-        font_presets: msg.data.font_presets,
-      }).catch(() => {});
-    } else if (Array.isArray(msg.data.tra_badges) || Array.isArray(msg.data.tsr_badges)) {
-      const badges = normalizeViewerBadges(msg.data);
-      cacheViewerBadges(channelName, login, badges);
-      viewerBadgeInflight[key]?.resolve(badges);
-      delete viewerBadgeInflight[key];
-      cleanupViewerBadgeGeneration(key);
-      browser.runtime.sendMessage({
-        type: 'INVALIDATE_TRIBUTE_BADGE_CACHE',
-        channelLogin: channelName,
-        login,
-      }).catch(() => {});
-    } else {
-      invalidateViewerBadgeCache(channelName, login);
-      browser.runtime.sendMessage({ type: 'INVALIDATE_TRIBUTE_BADGE_CACHE', channelLogin: channelName, login }).catch(() => {});
-    }
-    refreshUserInChat(login);
-  });
-
-  socket.on('social_rating_update', (msg) => {
-    if (DEBUG) console.debug(LOG_PREFIX, 'social_rating_update raw', msg);
-    if (!msg || typeof msg.channel !== 'string' || typeof msg.login !== 'string') return;
-    const score = typeof msg.swag_score === 'number' ? msg.swag_score : msg.score;
-    if (typeof score !== 'number' || !Number.isFinite(score)) return;
-    for (const listener of socialRatingListeners) listener({
-      channel: normalizeLogin(msg.channel),
-      login: normalizeLogin(msg.login),
-      score,
-      swag_score: typeof msg.swag_score === 'number' ? msg.swag_score : score,
-      social_score: typeof msg.social_score === 'number' ? msg.social_score : 0,
-    });
-  });
-
-  socket.on('badge_grants_updated', (msg) => {
-    if (DEBUG) console.debug(LOG_PREFIX, 'badge_grants_updated raw', msg);
-    if (!msg || typeof msg.channel !== 'string') return;
-    const channel = normalizeLogin(msg.channel);
-    if (channel !== normalizeLogin(channelName)) return;
-    // Сброс сразу, а не после разброса: события из соседних вкладок того же
-    // канала совпадают по времени, и поздняя инвалидация из другой вкладки
-    // иначе обесценивала бы уже летящий запрос.
+function handleBadgeUpdate(msg: any): void {
+  const channelName = currentChannelName;
+  // badge_update carries no channel, so after a leave on this connection it may
+  // still come from the room just left until the new join is acked; socket.io
+  // delivers those before the ack. A fresh connection has no old room.
+  if (!msg || !channelName || awaitingJoinAck) return;
+  if (DEBUG) console.debug(LOG_PREFIX, 'badge_update raw', msg);
+  if (SNAPSHOT_FORWARDED_BADGE_UPDATES.has(msg.type)) forwardSnapshotEvent(channelName, msg);
+  if (msg.type === 'channel_refresh') {
+    console.info(LOG_PREFIX, 'channel refresh', { channelName });
+    channelStyles.clearChannel(channelName);
+    scheduleDynamicStyles();
     invalidateViewerBadgeCache(channelName);
     browser.runtime.sendMessage({ type: 'INVALIDATE_TRIBUTE_BADGE_CACHE', channelLogin: channelName }).catch(() => {});
-    if (badgeGrantsRefreshTimer) return;
-    badgeGrantsRefreshTimer = window.setTimeout(async () => {
-      badgeGrantsRefreshTimer = null;
-      if (normalizeLogin(channelName) !== currentChannelName) return;
-      const logins = collectVisibleLogins();
-      await fetchBadges(channelName, logins);
-      for (const login of logins) refreshUserInChat(login);
-      for (const listener of badgeGrantListeners) listener({ channel });
+    if (channelRefreshTimer) return;
+    channelRefreshTimer = window.setTimeout(() => {
+      channelRefreshTimer = null;
+      void fetchBadges(channelName);
     }, Math.random() * CHANNEL_REFRESH_JITTER_MS);
+    return;
+  }
+  if (msg.type === 'viewer_refresh') {
+    const login = normalizeLogin(msg.data?.viewer);
+    if (!login) return;
+    console.info(LOG_PREFIX, 'viewer refresh', { channelName, login });
+    channelStyles.clearViewerEverywhere(login);
+    scheduleDynamicStyles();
+    invalidateViewerBadgeEverywhere(login);
+    browser.runtime.sendMessage({ type: 'INVALIDATE_TRIBUTE_BADGE_CACHE', login }).catch(() => {});
+    refreshUserInChat(login);
+    return;
+  }
+  if (msg.type !== 'user_update' || !msg.data?.twitch_username) return;
+
+  const login = normalizeLogin(msg.data.twitch_username);
+  if (DEBUG) console.debug(LOG_PREFIX, 'user update', {
+    channelName,
+    login,
+    badgeIds: Array.isArray(msg.data.badge_ids) ? msg.data.badge_ids.length : 0,
+    tra: Array.isArray(msg.data.tra_badges) ? msg.data.tra_badges.length : 0,
+    collectible: Array.isArray(msg.data.collectible_badges) ? msg.data.collectible_badges.length : 0,
+    tsr: Array.isArray(msg.data.tsr_badges) ? msg.data.tsr_badges.length : 0,
   });
+  const key = viewerBadgeKey(channelName, login);
+  incrementViewerBadgeGeneration(channelName, login);
+  getBatchState(channelName).pending.delete(login);
+  if (msg.data.font_presets) channelStyles.assignFontPresets(channelName, msg.data.font_presets);
+  cacheViewerStyle(channelName, login, msg.data);
+  if (Array.isArray(msg.data.badge_ids) && msg.data.badges && typeof msg.data.badges === 'object') {
+    const badges = normalizeViewerBadges({
+      badges: msg.data.badges,
+      viewers: {
+        [login]: msg.data,
+      },
+    }, login);
+    cacheViewerBadges(channelName, login, badges);
+    viewerBadgeInflight[key]?.resolve(badges);
+    delete viewerBadgeInflight[key];
+    cleanupViewerBadgeGeneration(key);
+    browser.runtime.sendMessage({
+      type: 'UPSERT_TRIBUTE_BADGE_CACHE',
+      channelLogin: channelName,
+      login,
+      viewer: msg.data,
+      badges: msg.data.badges,
+      font_presets: msg.data.font_presets,
+    }).catch(() => {});
+  } else if (Array.isArray(msg.data.tra_badges) || Array.isArray(msg.data.tsr_badges)) {
+    const badges = normalizeViewerBadges(msg.data);
+    cacheViewerBadges(channelName, login, badges);
+    viewerBadgeInflight[key]?.resolve(badges);
+    delete viewerBadgeInflight[key];
+    cleanupViewerBadgeGeneration(key);
+    browser.runtime.sendMessage({
+      type: 'INVALIDATE_TRIBUTE_BADGE_CACHE',
+      channelLogin: channelName,
+      login,
+    }).catch(() => {});
+  } else {
+    invalidateViewerBadgeCache(channelName, login);
+    browser.runtime.sendMessage({ type: 'INVALIDATE_TRIBUTE_BADGE_CACHE', channelLogin: channelName, login }).catch(() => {});
+  }
+  refreshUserInChat(login);
+}
+
+function handleSocialRatingUpdate(msg: any): void {
+  if (DEBUG) console.debug(LOG_PREFIX, 'social_rating_update raw', msg);
+  if (!currentChannelName) return;
+  if (!msg || typeof msg.channel !== 'string' || typeof msg.login !== 'string') return;
+  const score = typeof msg.swag_score === 'number' ? msg.swag_score : msg.score;
+  if (typeof score !== 'number' || !Number.isFinite(score)) return;
+  for (const listener of socialRatingListeners) listener({
+    channel: normalizeLogin(msg.channel),
+    login: normalizeLogin(msg.login),
+    score,
+    swag_score: typeof msg.swag_score === 'number' ? msg.swag_score : score,
+    social_score: typeof msg.social_score === 'number' ? msg.social_score : 0,
+  });
+}
+
+function handleBadgeGrantsUpdated(msg: any): void {
+  if (DEBUG) console.debug(LOG_PREFIX, 'badge_grants_updated raw', msg);
+  const channelName = currentChannelName;
+  if (!msg || typeof msg.channel !== 'string' || !channelName || !joinedCurrentChannel) return;
+  const channel = normalizeLogin(msg.channel);
+  if (channel !== normalizeLogin(channelName)) return;
+  forwardSnapshotEvent(channelName, { type: 'badge_grants_updated', rev: msg.rev });
+  // Сброс сразу, а не после разброса: события из соседних вкладок того же
+  // канала совпадают по времени, и поздняя инвалидация из другой вкладки
+  // иначе обесценивала бы уже летящий запрос.
+  invalidateViewerBadgeCache(channelName);
+  browser.runtime.sendMessage({ type: 'INVALIDATE_TRIBUTE_BADGE_CACHE', channelLogin: channelName }).catch(() => {});
+  if (badgeGrantsRefreshTimer) return;
+  badgeGrantsRefreshTimer = window.setTimeout(async () => {
+    badgeGrantsRefreshTimer = null;
+    if (normalizeLogin(channelName) !== currentChannelName) return;
+    const logins = collectVisibleLogins();
+    await fetchBadges(channelName, logins);
+    for (const login of logins) refreshUserInChat(login);
+    for (const listener of badgeGrantListeners) listener({ channel });
+  }, Math.random() * CHANNEL_REFRESH_JITTER_MS);
 }
 
 function extractChannelName(): string | null {
@@ -831,14 +900,7 @@ function loginOfElement(el: HTMLElement, nameSelector: string): string {
   const known = el.dataset.tcbUserLogin;
   if (known) return normalizeLogin(known);
   const nameEl = el.querySelector<HTMLElement>(nameSelector);
-  if (!nameEl) return '';
-  const raw = (nameEl.textContent || '').replace(/^@/, '').trim();
-  const intlMatch = raw.match(/\(([^)]+)\)\s*$/);
-  return normalizeLogin(
-    nameEl.getAttribute('data-a-user') ||
-    nameEl.parentElement?.getAttribute('data-a-user') ||
-    (intlMatch ? intlMatch[1] : raw)
-  );
+  return nameEl ? loginFromNameElement(nameEl) : '';
 }
 
 function flushRefreshQueue(): void {
@@ -1024,6 +1086,7 @@ function hookNavigation(): void {
 
 export function startTributeBadgesContent(): void {
   initBadgeCards(fetchBadgeCard);
+  bindSharedSocket();
   currentChannelName = extractChannelName();
   if (currentChannelName) {
     startStartupScan(currentChannelName);
@@ -1047,5 +1110,26 @@ export function subscribeRealtimeChannel(handlers: {
   return () => {
     if (handlers.onSocialRatingUpdate) socialRatingListeners.delete(handlers.onSocialRatingUpdate);
     if (handlers.onBadgeGrantsUpdated) badgeGrantListeners.delete(handlers.onBadgeGrantsUpdated);
+  };
+}
+
+/** Перерисовка текущего канала после сброса кэшей в фоне; в отличие от channel_refresh — без джиттера и без повторной инвалидации фона. */
+export function refreshCurrentChannel(): void {
+  const channelName = currentChannelName;
+  if (!channelName) return;
+  channelStyles.clearChannel(channelName);
+  scheduleDynamicStyles();
+  invalidateViewerBadgeCache(channelName);
+  void fetchBadges(channelName);
+}
+
+export function inspectViewer(login: string): { channel: string | null; style: unknown; cached: unknown } {
+  const channelName = currentChannelName;
+  const normalized = normalizeLogin(login);
+  if (!channelName || !normalized) return { channel: channelName, style: null, cached: null };
+  return {
+    channel: channelName,
+    style: channelStyles.usersFor(channelName)[normalized] ?? null,
+    cached: viewerBadgeCache[viewerBadgeKey(channelName, normalized)] ?? null,
   };
 }

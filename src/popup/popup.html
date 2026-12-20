@@ -18,6 +18,7 @@
       </header>
 
       <div id="updateNotice" class="update-notice-slot"></div>
+      <div id="bannerStack" class="banner-stack"></div>
 
       <section class="panel reveal" aria-labelledby="accountTitle">
         <div class="panel-head">
@@ -120,6 +121,24 @@
             <div class="setting-note">Баджи продолжат отображаться.</div>
           </div>
           <input id="customNicknamesToggle" class="switch-input" type="checkbox" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+
+        <label class="setting setting--toggle" for="vodUnmuteToggle">
+          <div class="setting-copy">
+            <div class="setting-label">Анмут VOD</div>
+            <div class="setting-note">Возвращает звук в заглушённых кусках записей. Обновите страницу записи.</div>
+          </div>
+          <input id="vodUnmuteToggle" class="switch-input" type="checkbox" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+
+        <label class="setting setting--toggle" for="vodServerAudioToggle">
+          <div class="setting-copy">
+            <div class="setting-label">Звук с сервера Свага+</div>
+            <div class="setting-note">Спрашивает у сервера Свага+ звук для записей подключённых каналов.</div>
+          </div>
+          <input id="vodServerAudioToggle" class="switch-input" type="checkbox" />
           <span class="switch" aria-hidden="true"></span>
         </label>
       </section>

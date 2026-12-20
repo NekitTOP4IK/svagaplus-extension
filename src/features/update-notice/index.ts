@@ -1,76 +1,56 @@
 import browser from '../../shared/browser';
 import { FRONTEND_URL } from '../../shared/config';
 import { getUpdateState, setUpdateState, UPDATE_STATE_KEY } from '../../shared/storage';
+import { clearPreview, devOverridesChanged, previewPopupNotice, readDevOverrides } from '../../devtools/seam';
 import { deriveNotice, dismissNotice, type UpdateNotice } from './model';
-import { renderNotice, type NoticeVariant } from './render';
+import { enterPlate, leavePlate } from './motion';
+import { renderNotice } from './render';
 
-type Mount = (plate: HTMLElement) => boolean;
-
-function watchNotice(variant: NoticeVariant, mount: Mount): { remount: () => void } {
-  const current = browser.runtime.getManifest().version;
+export function startPopupUpdateNotice(container: HTMLElement): void {
+  const manifestVersion = browser.runtime.getManifest().version;
   let notice: UpdateNotice | null = null;
-  let plate: HTMLElement | null = null;
+  let previewed = false;
+  let shown: { key: string; plate: HTMLElement } | null = null;
+
+  const show = (next: UpdateNotice | null): void => {
+    const key = next ? `${previewed ? 'preview:' : ''}${next.tone}:${next.version}` : null;
+    if (shown?.key === key) return;
+    if (shown) leavePlate(shown.plate);
+    shown = null;
+    if (!next || key === null) return;
+    const plate = renderNotice(next, 'expanded', dismiss);
+    container.prepend(plate);
+    enterPlate(plate);
+    shown = { key, plate };
+  };
 
   const dismiss = (): void => {
     const seen = notice;
     if (!seen) return;
+    if (previewed) {
+      clearPreview('update');
+      return;
+    }
     getUpdateState()
       .then((state) => setUpdateState(dismissNotice(state, seen, Date.now())))
       .catch(() => undefined);
   };
 
-  const remount = (): void => {
-    if (!notice || plate?.isConnected) return;
-    const next = renderNotice(notice, variant, dismiss);
-    if (mount(next)) plate = next;
-  };
-
   const refresh = (): void => {
-    getUpdateState()
-      .then((state) => {
-        notice = deriveNotice(state, current, Date.now(), FRONTEND_URL);
-        plate?.remove();
-        plate = null;
-        remount();
+    Promise.all([getUpdateState(), readDevOverrides()])
+      .then(([state, overrides]) => {
+        const current = overrides.version ?? manifestVersion;
+        const now = Date.now();
+        const preview = previewPopupNotice(overrides, current, now);
+        previewed = preview !== null;
+        notice = preview ?? deriveNotice(state, current, now, FRONTEND_URL);
+        show(notice);
       })
       .catch(() => undefined);
   };
 
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && UPDATE_STATE_KEY in changes) refresh();
+    if (area === 'local' && (UPDATE_STATE_KEY in changes || devOverridesChanged(changes))) refresh();
   });
   refresh();
-  return { remount };
-}
-
-function chatInput(): Element | null {
-  return document.querySelector('.chat-input')
-    ?? document.querySelector('[data-a-target="chat-input"]')?.closest('form')
-    ?? null;
-}
-
-/** Plate above the chat input; Twitch rebuilds the chat column, so it is re-attached on DOM changes. */
-export function startChatUpdateNotice(): void {
-  let scheduled = false;
-  const { remount } = watchNotice('compact', (plate) => {
-    const input = chatInput();
-    if (!input) return false;
-    input.before(plate);
-    return true;
-  });
-  new MutationObserver(() => {
-    if (scheduled) return;
-    scheduled = true;
-    window.requestAnimationFrame(() => {
-      scheduled = false;
-      remount();
-    });
-  }).observe(document.body, { childList: true, subtree: true });
-}
-
-export function startPopupUpdateNotice(container: HTMLElement): void {
-  watchNotice('expanded', (plate) => {
-    container.replaceChildren(plate);
-    return true;
-  });
 }

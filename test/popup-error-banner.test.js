@@ -12,7 +12,7 @@ const mismatchBanner = buildPopupErrorBanner({
   source: 'oauth',
 });
 
-assert.equal(mismatchBanner.title, 'Twitch отклонил redirect URI');
+assert.equal(mismatchBanner.title, 'Redirect URI отклонён Twitch');
 assert.match(mismatchBanner.detail, /chrome-extension:\/\/expected\/viewer-auth/);
 assert.match(mismatchBanner.detail, /https:\/\/actual\.example\/callback/);
 

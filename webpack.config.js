@@ -3,6 +3,7 @@ const webpack = require('webpack');
 const CopyPlugin = require('copy-webpack-plugin');
 const { version } = require('./package.json');
 const { channelOf, outDirOf, BUILD_INFO_FILE } = require('./scripts/build-channel.cjs');
+const { assertKeyMatchesId, withManifestKey } = require('./scripts/chrome-keys.cjs');
 
 const DEFAULTS = {
   BACKEND_URL_PROD: 'https://svagaplus.com',
@@ -19,6 +20,14 @@ function backendUrl(isProd) {
 function frontendUrl(isProd) {
   const key = isProd ? 'FRONTEND_URL_PROD' : 'FRONTEND_URL_DEV';
   return (process.env[key] || DEFAULTS[key]).replace(/\/+$/, '');
+}
+
+// Минификатор выключен, поэтому `if (staging)` вокруг импорта не убрал бы код
+// инструментов из бандла. Вместо этого prod получает шов с пустыми заглушками.
+function devtoolsSeamStub() {
+  return new webpack.NormalModuleReplacementPlugin(/[\\/]devtools[\\/]seam$/, (resource) => {
+    resource.request = resource.request.replace(/seam$/, 'seam.prod');
+  });
 }
 
 module.exports = (env = {}) => {
@@ -39,6 +48,7 @@ module.exports = (env = {}) => {
       'src/app/content': './src/app/content.ts',
       'src/app/background': './src/app/background.ts',
       'src/popup/popup': './src/popup/popup.ts',
+      ...(isProd ? {} : { 'src/devtools/log/log': './src/devtools/log/log.ts' }),
     },
     output: {
       path: path.resolve(__dirname, outDir),
@@ -51,6 +61,7 @@ module.exports = (env = {}) => {
     },
     optimization: { minimize: false },
     plugins: [
+      ...(isProd ? [devtoolsSeamStub()] : []),
       new webpack.DefinePlugin({
         __BACKEND_URL__: JSON.stringify(backend),
         __FRONTEND_URL__: JSON.stringify(frontend),
@@ -68,13 +79,18 @@ module.exports = (env = {}) => {
                 .replace(/__FRONTEND_URL__/g, frontend)
                 .replace(/__BACKEND_HOST__/g, backendHost)
                 .replace(/__UPDATE_URL__/g, updateUrl);
+              // Prod-сборка уходит в Chrome Web Store, где ID задаёт стор, поэтому
+              // ключ получают только распакованные dev-сборки.
+              if (!isFirefox && !isProd) {
+                manifest = withManifestKey(manifest, assertKeyMatchesId('staging').key);
+              }
               return manifest;
             },
           },
           {
             from: 'src',
             to: 'src',
-            globOptions: { ignore: ['**/*.ts', '**/*.tsx'] },
+            globOptions: { ignore: ['**/*.ts', '**/*.tsx', ...(isProd ? ['**/devtools/**'] : [])] },
             transform(content) {
               return content.toString()
                 .replace(/__BACKEND_URL__/g, backend)
