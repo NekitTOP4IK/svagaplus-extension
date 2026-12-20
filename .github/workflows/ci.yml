@@ -76,6 +76,9 @@ jobs:
             if (JSON.stringify(manifest).includes('__')) {
               throw new Error(`${dir}: unsubstituted placeholder in manifest`);
             }
+            const devtools = require('./scripts/verify-devtools.cjs');
+            if (channel === 'prod') devtools.assertProdClean(dir);
+            else devtools.assertStagingHasTools(dir);
           }
 
           // CI-сторона предохранителя канала: в prod-сборку не должен просочиться

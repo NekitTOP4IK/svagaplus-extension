@@ -7,10 +7,13 @@
     "storage",
     "alarms",
     "identity",
-    "tabs"
+    "tabs",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
-    "__BACKEND_URL__/*"
+    "__BACKEND_URL__/*",
+    "https://*.cloudfront.net/*",
+    "https://*.twitch.tv/*"
   ],
   "content_scripts": [
     {
@@ -23,7 +26,8 @@
       ],
       "css": [
         "src/features/tribute-badges/styles.css",
-        "src/features/update-notice/notice.css"
+        "src/features/update-notice/notice.css",
+        "src/features/vod-unmute/styles.css"
       ],
       "run_at": "document_end"
     }
