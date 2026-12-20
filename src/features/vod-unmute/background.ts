@@ -22,7 +22,7 @@ export function clearServerChannelsCache(): void {
 }
 
 type DnrNamespace = Pick<RedirectApi, 'getSessionRules' | 'updateSessionRules'> & {
-  isRegexSupported(options: { regex: string }): Promise<{ isSupported: boolean }>;
+  isRegexSupported(options: { regex: string; requireCapturing?: boolean }): Promise<{ isSupported: boolean }>;
 };
 
 let manager: RedirectManager | null | undefined;
@@ -39,7 +39,7 @@ function getManager(): RedirectManager | null {
     updateSessionRules: (update) => dnr.updateSessionRules!(update),
     hasOrigins: (origins) => browser.permissions.contains({ origins }),
     isRegexSupported: dnr.isRegexSupported
-      ? (regex) => dnr.isRegexSupported!({ regex }).then((result) => result.isSupported)
+      ? (regex) => dnr.isRegexSupported!({ regex, requireCapturing: true }).then((result) => result.isSupported)
       : undefined,
   });
   return manager;
