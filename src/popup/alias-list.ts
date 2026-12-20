@@ -1,6 +1,3 @@
-// Чистая логика панели «Алиасы»: без DOM и без browser API, чтобы покрывалась node-тестами.
-// Лимиты повторяют проверки IMPORT_ALIASES в app/background.ts — иначе фон отвергнет весь файл.
-
 export type AliasItem = { login: string; alias: string };
 
 export const MAX_IMPORT_ALIASES = 1000;
@@ -11,7 +8,6 @@ export type AliasImportResult =
   | { ok: true; items: AliasItem[]; skipped: number }
   | { ok: false; error: string };
 
-/** Сортировка по логину: список не прыгает, когда фон дописывает алиасы после синхронизации. */
 export function toSortedAliasItems(aliases: Record<string, string> | null | undefined): AliasItem[] {
   return Object.entries(aliases ?? {})
     .filter(([login, alias]) => !!login && typeof alias === 'string' && alias.length > 0)
@@ -28,10 +24,6 @@ function normalizeItem(login: unknown, alias: unknown): AliasItem | null {
   return { login: normalizedLogin, alias: normalizedAlias };
 }
 
-/**
- * Принимает формат экспорта (`[{ login, alias }]`, он же у старого расширения)
- * и простой объект `{ login: alias }`. Битые записи пропускаются, а не валят весь файл.
- */
 export function parseAliasImport(text: string): AliasImportResult {
   let data: unknown;
   try {

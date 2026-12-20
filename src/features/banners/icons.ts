@@ -2,7 +2,7 @@ import type { BannerType } from './model';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-export type IconKind = BannerType | 'offline';
+export type IconKind = BannerType | 'offline' | 'online';
 
 const PATHS: Record<IconKind, string> = {
   info: 'M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0 M12 9h.01 M11 12h1v4h1',
@@ -17,6 +17,7 @@ const PATHS: Record<IconKind, string> = {
   maintenance: 'M7 10h3v-3l-3.5 -3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1 -3 3l-6 -6a6 6 0 0 1 -8 -8l3.5 3.5',
   offline:
     'M12 18l.01 0 M9.172 15.172a4 4 0 0 1 5.656 0 M6.343 12.343a7.963 7.963 0 0 1 3.864 -2.14m4.163 .155a7.965 7.965 0 0 1 3.287 2 M3.515 9.515a12 12 0 0 1 3.544 -2.455m3.101 -.92a12 12 0 0 1 10.325 3.374 M3 3l18 18',
+  online: 'M12 18l.01 0 M9.172 15.172a4 4 0 0 1 5.656 0 M6.343 12.343a8 8 0 0 1 11.314 0 M3.515 9.515c4.686 -4.687 12.284 -4.687 17 0',
 };
 
 export function iconSvg(kind: IconKind, label: string | null): SVGSVGElement {

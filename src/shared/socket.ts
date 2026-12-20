@@ -31,6 +31,12 @@ export interface SharedSocket {
   state(): ConnectionState;
 }
 
+/** Точка для staging-инструментов: лог событий, настоящий разрыв и «сервер недоступен». */
+export interface SocketDevHooks {
+  tap(raw: IoSocket, shared: SharedSocket): void;
+  blocked(): boolean;
+}
+
 export interface SharedSocketDeps {
   io: IoFactory;
   url: string;
@@ -38,6 +44,7 @@ export interface SharedSocketDeps {
   random: () => number;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (t: unknown) => void;
+  hooks?: SocketDevHooks;
 }
 
 export function reconnectDelay(attempt: number, random: number): number {
@@ -80,6 +87,10 @@ export function createSharedSocket(deps: SharedSocketDeps): SharedSocket {
     const delay = reconnectDelay(failedAttempts, deps.random());
     retryTimer = deps.setTimer(() => {
       retryTimer = null;
+      if (deps.hooks?.blocked()) {
+        registerFailure();
+        return;
+      }
       socket.connect();
       setState({ ...state, nextRetryAt: null });
     }, delay);
@@ -106,7 +117,7 @@ export function createSharedSocket(deps: SharedSocketDeps): SharedSocket {
     registerFailure();
   });
 
-  return {
+  const shared: SharedSocket = {
     emit(event, data, ack) {
       if (!state.connected) return;
       // socket.io sends a trailing undefined as null, and Flask-SocketIO then
@@ -136,14 +147,23 @@ export function createSharedSocket(deps: SharedSocketDeps): SharedSocket {
     },
     state: snapshot,
   };
+  deps.hooks?.tap(socket, shared);
+  return shared;
 }
 
 let shared: SharedSocket | null = null;
+let devHooks: SocketDevHooks | undefined;
+
+/** Регистрируется до первого getSharedSocket; prod-сборка её не вызывает. */
+export function useSocketDevHooks(hooks: SocketDevHooks): void {
+  devHooks = hooks;
+}
 
 export function getSharedSocket(): SharedSocket | null {
   if (shared) return shared;
   if (typeof io === 'undefined') return null;
   shared = createSharedSocket({
+    hooks: devHooks,
     io,
     url: BACKEND_URL,
     now: () => Date.now(),

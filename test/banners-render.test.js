@@ -7,7 +7,8 @@ global.window = dom.window;
 global.document = dom.window.document;
 
 const { iconSvg } = require('../dist-types/features/banners/icons.js');
-const { renderBanner, renderConnectionLost } = require('../dist-types/features/banners/render.js');
+const { morphToRestored, renderBanner, renderConnectionLost, renderConnectionRestored } = require('../dist-types/features/banners/render.js');
+const { enterPlate, leavePlate } = require('../dist-types/features/update-notice/motion.js');
 
 const FRONTEND = 'https://svaga.test';
 const NOW = Date.parse('2026-10-20T10:00:00Z');
@@ -209,4 +210,58 @@ test('the connection plate says it is reconnecting while there is no countdown',
   assert.ok(plate.querySelector('.svp-notice__muted').textContent === 'Подключение…');
   assert.ok(!plate.textContent.includes('Повтор'));
   assert.equal(plate.querySelector('a').href, 'https://status.svagaplus.com/');
+});
+
+test('the restored plate is green, single-line and runs its timer for the time left', () => {
+  let dismissed = 0;
+  const plate = renderConnectionRestored(NOW + 3000, NOW, () => { dismissed += 1; });
+  assert.ok(plate.classList.contains('svp-notice--restored'));
+  assert.ok(!plate.classList.contains('svp-notice--multiline'));
+  assert.equal(plate.querySelector('.svp-notice__text').textContent, 'Соединение восстановлено!');
+  assert.equal(plate.querySelector('.svp-notice__timer').style.animationDuration, '3000ms');
+  click(plate.querySelector('button[aria-label="Скрыть"]'));
+  assert.equal(dismissed, 1);
+});
+
+test('morphToRestored turns the lost plate into the restored one in place', () => {
+  let dismissed = 0;
+  const plate = renderConnectionLost(5, () => {});
+  document.body.append(plate);
+  morphToRestored(plate, Date.now() + 3000, () => { dismissed += 1; });
+  assert.ok(plate.isConnected);
+  assert.ok(plate.classList.contains('svp-notice--restored'));
+  assert.ok(!plate.classList.contains('svp-notice--offline'));
+  assert.ok(!plate.classList.contains('svp-notice--multiline'));
+  assert.ok(plate.textContent.includes('Соединение восстановлено!'));
+  assert.ok(!plate.textContent.includes('Потеряно'));
+  assert.ok(plate.querySelector('.svp-notice__timer'));
+  click(plate.querySelector('button[aria-label="Скрыть"]'));
+  assert.equal(dismissed, 1);
+  leavePlate(plate);
+  assert.ok(!plate.isConnected);
+});
+
+test('a plate that cannot animate enters with the glow class and leaves at once', () => {
+  const plate = renderConnectionRestored(NOW + 3000, NOW, () => {});
+  document.body.append(plate);
+  enterPlate(plate);
+  assert.ok(plate.classList.contains('svp-notice--entering'));
+  assert.equal(plate.style.getPropertyValue('--svp-glow-delay'), '0ms');
+  leavePlate(plate);
+  assert.ok(!plate.isConnected);
+});
+
+test('an expanded plate puts the title next to the icon instead of a row of its own', () => {
+  const plate = renderBanner(banner({ type: 'info', title: 'Новости', message: 'Текст' }), 'expanded', NOW, FRONTEND, () => {});
+  const heading = plate.querySelector('.svp-notice__top .svp-notice__heading');
+  assert.ok(heading.querySelector('.svp-notice__icon'));
+  assert.equal(heading.querySelector('.svp-notice__title').textContent, 'Новости');
+  assert.equal(plate.querySelector('.svp-notice__message').textContent, 'Текст');
+});
+
+test('an expanded plate without a title puts the message next to the icon', () => {
+  const plate = renderBanner(banner({ type: 'info', title: null, message: 'Только **текст**' }), 'expanded', NOW, FRONTEND, () => {});
+  const heading = plate.querySelector('.svp-notice__top .svp-notice__heading');
+  assert.equal(heading.querySelector('.svp-notice__message').textContent, 'Только текст');
+  assert.equal(plate.querySelectorAll('.svp-notice__message').length, 1);
 });

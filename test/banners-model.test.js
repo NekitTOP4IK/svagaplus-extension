@@ -35,7 +35,7 @@ const works = (patch) => banner({ id: 50, type: 'maintenance', message: 'Раб�
 const raw = (patch) => ({ id: 1, type: 'info', title: null, message: 'Текст', dismissible: true, targets: ['chat'], payload: null, ...patch });
 const state = (patch) => ({ ...EMPTY_BANNER_STATE, ...patch });
 const update = (tone) => ({ tone, version: '1.4.0', fromVersion: '1.3.0', text: 'x', action: null, link: null });
-const idle = { update: null, connectionLost: false, retryAt: null, banners: [], now: START - 60 * MIN };
+const idle = { update: null, connectionLost: false, retryAt: null, restoredUntil: null, banners: [], now: START - 60 * MIN };
 
 test('parseSnapshot drops malformed items one by one and keeps the valid neighbours', () => {
   const snapshot = parseSnapshot({
@@ -170,6 +170,12 @@ test('pickChatPlate puts a warning update above a lost connection', () => {
 test('pickChatPlate puts a lost connection above live maintenance and carries retryAt', () => {
   const plate = pickChatPlate({ ...idle, connectionLost: true, retryAt: 123, banners: [works()], now: START + MIN });
   assert.deepEqual(plate, { kind: 'connection', retryAt: 123 });
+});
+
+test('pickChatPlate shows the restored plate until it expires, below a lost connection', () => {
+  assert.deepEqual(pickChatPlate({ ...idle, restoredUntil: idle.now + 3000, banners: [banner()] }), { kind: 'restored', until: idle.now + 3000 });
+  assert.equal(pickChatPlate({ ...idle, restoredUntil: idle.now }), null);
+  assert.equal(pickChatPlate({ ...idle, restoredUntil: idle.now + 3000, connectionLost: true }).kind, 'connection');
 });
 
 test('pickChatPlate shows live maintenance above ordinary banners', () => {
